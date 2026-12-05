@@ -55,3 +55,21 @@ test('an invalid configuration fails loudly', () => {
   assert.throws(() => resolveConfig([]), /config must be an object/)
   assert.throws(() => resolveConfig({ subagentToolPattern: '(' }), /invalid subagentToolPattern "\("/)
 })
+
+test('resource limits have documented defaults and clamps', () => {
+  const config = resolveConfig({}, {})
+  assert.equal(config.maxStoreBytes, 10 * 1024 * 1024)
+  assert.equal(config.maxStoreRecords, 50_000)
+  assert.equal(config.maxSessions, 200)
+  assert.equal(config.maxEventsPerSession, 200_000)
+  assert.equal(config.maxExportBytes, 50 * 1024 * 1024)
+  assert.deepEqual(config.excludedToolNames, ['subagent_audit'])
+  assert.equal(resolveConfig({ maxSessions: 0 }).maxSessions, 1)
+  assert.equal(resolveConfig({ maxExportBytes: 1 }).maxExportBytes, 256 * 1024)
+})
+
+test('exportDirName cannot escape the working directory', () => {
+  for (const value of ['..', '.', '../x', 'a/b', 'a\\b', '/abs']) {
+    assert.throws(() => resolveConfig({ exportDirName: value }), /single safe path segment/, value)
+  }
+})

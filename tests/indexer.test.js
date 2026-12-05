@@ -26,7 +26,7 @@ function build(options = {}) {
 test('builds a tree with native and external children', async () => {
   const tree = await build()
   assert.equal(tree.children.length, 2)
-  assert.deepEqual(tree.counts, { runs: 2, native: 1, external: 1, untraced: 0 })
+  assert.deepEqual(tree.counts, { runs: 2, native: 1, external: 1, untraced: 0, activations: 0 })
 
   const native = tree.children.find(child => child.id === nativeChildId)
   assert.ok(native)
@@ -149,7 +149,7 @@ test('live runs without a catalog row join the tree and respect maxDepth', async
   assert.equal(ghost.trace.reason, 'external-provider')
   assert.equal(ghost.runId, 'run-b')
   assert.ok(!tree.children.some(child => child.id === 'other-parent-child'))
-  assert.deepEqual(tree.counts, { runs: 3, native: 1, external: 2, untraced: 0 })
+  assert.deepEqual(tree.counts, { runs: 3, native: 1, external: 2, untraced: 0, activations: 2 })
 
   // A live toolCallId that matches nothing falls back to the heuristic match.
   const native = tree.children.find(child => child.id === nativeChildId)
@@ -186,7 +186,7 @@ test('nested children are read recursively and stop at maxDepth', async () => {
   assert.equal(native.children[0].output.text, '')
   assert.equal(native.children[0].input.prompt, 'Deep work')
   assert.equal(native.children[0].endedAt, 1_100)
-  assert.deepEqual(tree.counts, { runs: 3, native: 2, external: 1, untraced: 0 })
+  assert.deepEqual(tree.counts, { runs: 3, native: 2, external: 1, untraced: 0, activations: 0 })
 
   const shallow = await build({ sessionQuery: query, maxDepth: 1 }).catch(() => null)
   void shallow
@@ -194,7 +194,8 @@ test('nested children are read recursively and stop at maxDepth', async () => {
   const indexer = createIndexer({ getSessionQuery: () => query, config, store: { readAll: async () => [] }, logger: { warn() {} } })
   const limited = await indexer.buildTree(rootId, { callerCwd: '/work', maxDepth: 64 })
   assert.equal(limited.children.find(child => child.id === nativeChildId).children.length, 0, 'config maxDepth caps recursion')
-  assert.deepEqual(limited.counts, { runs: 2, native: 1, external: 1, untraced: 0 })
+  assert.equal(limited.limits.depthTruncated, true)
+  assert.deepEqual(limited.counts, { runs: 2, native: 1, external: 1, untraced: 0, activations: 0 })
 })
 
 test('terminal statuses derive from the last turn/end of the child', async () => {
@@ -324,5 +325,197 @@ test('sessions in a subfolder of the caller workspace are in scope, siblings are
   const sib = tree.children.find(c => c.id === 'sib')
   assert.equal(sib.trace.available, false)
   assert.equal(sib.trace.reason, 'unauthorized')
-  assert.deepEqual(tree.counts, { runs: 2, native: 1, external: 0, untraced: 1 })
+  assert.deepEqual(tree.counts, { runs: 2, native: 1, external: 0, untraced: 1, activations: 0 })
+})
+
+test('R3: inherited catalog events do not create children, own nested rows do', async () => {
+  const inheritedCatalog = { seq: 1, time: 1, type: 'subagent/catalog', data: { childId: 'first', mode: 'one-shot', name: 'agent-first' } }
+  const map = new Map([
+    [rootId, {
+      header: { id: rootId, version: 1, cwd: '/work' },
+      events: [
+        inheritedCatalog,
+        { seq: 2, time: 2, type: 'subagent/catalog', data: { childId: 'forked', mode: 'one-shot', name: 'agent-fork', childCreatedAt: 2 } },
+      ],
+    }],
+    ['first', { header: { id: 'first', version: 1, cwd: '/work', parentSession: rootId }, events: [] }],
+    ['forked', {
+      inheritedEventCount: 2,
+      header: { id: 'forked', version: 1, cwd: '/work', parentSession: rootId },
+      events: [
+        inheritedCatalog,
+        { seq: 2, time: 2, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'inherited answer' }] } }, surfaceOp: 'append' },
+        { seq: 3, time: 3, type: 'subagent/descriptor', data: { version: 3, provider: 'fork', mode: 'one-shot', label: 'fork' } },
+        { seq: 4, time: 4, type: 'subagent/catalog', data: { childId: 'nested', mode: 'one-shot', name: 'agent-nested', childCreatedAt: 4 } },
+      ],
+    }],
+    ['nested', { header: { id: 'nested', version: 1, cwd: '/work', parentSession: 'forked' }, events: [] }],
+  ])
+  const query = {
+    async readSession(id) {
+      const entry = map.get(id)
+      if (entry === undefined) throw new Error('missing')
+      return { session: entry.header, inheritedEventCount: entry.inheritedEventCount ?? 0, events: entry.events }
+    },
+  }
+  const tree = await build({ sessionQuery: query })
+  const forked = tree.children.find(child => child.id === 'forked')
+  assert.equal(tree.children.length, 2)
+  assert.equal(forked.parentId, rootId)
+  assert.equal(forked.children.length, 1, 'only the own nested catalog row is a child')
+  assert.equal(forked.children[0].id, 'nested')
+  assert.equal(forked.children[0].parentId, 'forked')
+})
+
+test('R3: a cycle is not traversed and duplicate catalog rows collapse', async () => {
+  const map = new Map([
+    [rootId, {
+      header: { id: rootId, version: 1, cwd: '/work' },
+      events: [
+        { seq: 1, time: 1, type: 'subagent/catalog', data: { childId: 'a', mode: 'one-shot', name: 'agent-a' } },
+        { seq: 2, time: 2, type: 'subagent/catalog', data: { childId: 'a', mode: 'one-shot', name: 'agent-a' } },
+      ],
+    }],
+    ['a', {
+      header: { id: 'a', version: 1, cwd: '/work', parentSession: rootId },
+      events: [
+        { seq: 1, time: 1, type: 'subagent/catalog', data: { childId: rootId, mode: 'one-shot', name: 'root-again' } },
+      ],
+    }],
+  ])
+  const query = {
+    async readSession(id) {
+      const entry = map.get(id)
+      if (entry === undefined) throw new Error('missing')
+      return { session: entry.header, events: entry.events }
+    },
+  }
+  const tree = await build({ sessionQuery: query })
+  assert.equal(tree.children.length, 1)
+  assert.equal(tree.children[0].id, 'a')
+  assert.equal(tree.children[0].children.length, 1)
+  assert.equal(tree.children[0].children[0].id, rootId)
+  assert.equal(tree.children[0].children[0].trace.reason, 'cycle')
+  assert.equal(tree.children[0].children[0].children.length, 0)
+})
+
+test('R5: live-only input is restored and requested models are not reported as resolved', async () => {
+  const live = [
+    {
+      v: 1, kind: 'start', at: 100, runId: 'r1', childId: 'ghost', parentSessionId: rootId,
+      provider: 'codex', local: false,
+      input: {
+        toolName: 'subagent_codex',
+        toolCallId: 'call-ghost',
+        args: { prompt: 'Live prompt', model: 'requested-model', provider: 'openai', reasoning_effort: 'high' },
+      },
+    },
+    {
+      v: 1, kind: 'end', at: 200, runId: 'r1', childId: 'ghost', parentSessionId: rootId,
+      provider: 'codex', local: false, stopReason: 'completed',
+      output: [{ type: 'text', text: 'Live output' }],
+    },
+  ]
+  const tree = await build({ live })
+  const ghost = tree.children.find(child => child.id === 'ghost')
+  assert.equal(ghost.input.prompt, 'Live prompt')
+  assert.equal(ghost.input.model, 'requested-model')
+  assert.equal(ghost.input.modelSource, 'requested')
+  assert.equal(ghost.input.llmProvider, 'openai')
+  assert.equal(ghost.toolCall.confidence, 'live-record')
+  assert.equal(ghost.output.text, 'Live output')
+})
+
+test('R7: a second activation of one child does not inherit the first run result', async () => {
+  const live = [
+    { v: 1, kind: 'start', at: 100, runId: 'run-1', childId: nativeChildId, parentSessionId: rootId, provider: 'spawn', local: true, input: { args: { prompt: 'First' } } },
+    { v: 1, kind: 'end', at: 200, runId: 'run-1', childId: nativeChildId, parentSessionId: rootId, provider: 'spawn', local: true, stopReason: 'completed', output: [{ type: 'text', text: 'First result' }] },
+    { v: 1, kind: 'start', at: 300, runId: 'run-2', childId: nativeChildId, parentSessionId: rootId, provider: 'spawn', local: true, input: { args: { prompt: 'Second' } } },
+  ]
+  const tree = await build({ live })
+  const native = tree.children.find(child => child.id === nativeChildId)
+  assert.equal(native.runs.length, 2)
+  assert.equal(native.runId, 'run-2')
+  assert.equal(native.status, 'running')
+  assert.equal(native.output.text, '', 'the first run result is not the second run output')
+  assert.equal(native.runs[0].output.text, 'First result')
+  assert.equal(native.runs[1].output.text, '')
+  assert.equal(native.input.prompt, 'Second')
+  assert.equal(native.counts ?? tree.counts.activations, 2)
+})
+
+test('R9: session, event and cancellation limits fail closed', async () => {
+  const config = resolveConfig({ dataDir: '/tmp/subagent-audit-test', maxSessions: 1, maxEventsPerSession: 2 })
+  const indexer = createIndexer({
+    getSessionQuery: () => sessionQuery(),
+    config,
+    store: { readAll: async () => [] },
+    logger: { warn() {} },
+  })
+  const tree = await indexer.buildTree(rootId, { callerCwd: '/work' })
+  const native = tree.children.find(child => child.id === nativeChildId)
+  assert.equal(native.trace.available, false)
+  assert.equal(native.trace.reason, 'limit-exceeded')
+
+  const controller = new AbortController()
+  controller.abort()
+  await assert.rejects(
+    () => indexer.buildTree(rootId, { callerCwd: '/work', signal: controller.signal }),
+    error => error.name === 'AbortError',
+  )
+})
+
+test('R9: a truncated live store is visible in root limits and rendering', async () => {
+  const config = resolveConfig({ dataDir: '/tmp/subagent-audit-test' })
+  const indexer = createIndexer({
+    getSessionQuery: () => sessionQuery(),
+    config,
+    store: {
+      async read() {
+        return { records: [], corrupt: 0, truncated: true, bytesRead: 10, reasons: ['bytes'] }
+      },
+    },
+    logger: { warn() {} },
+  })
+  const tree = await indexer.buildTree(rootId, { callerCwd: '/work' })
+  assert.equal(tree.limits.liveStoreTruncated, true)
+  const { renderTree } = await import('../lib/render.js')
+  assert.match(renderTree(tree), /Live-store read was truncated by the configured limit/)
+})
+
+test('R9: cancellation after a session read is observed before traversal continues', async () => {
+  const controller = new AbortController()
+  const config = resolveConfig({ dataDir: '/tmp/subagent-audit-test' })
+  const indexer = createIndexer({
+    getSessionQuery: () => ({
+      async readSession(id) {
+        if (id === rootId) controller.abort()
+        const entry = sessionQuery().readSession(id)
+        return entry
+      },
+    }),
+    config,
+    store: { readAll: async () => [] },
+    logger: { warn() {} },
+  })
+  await assert.rejects(
+    () => indexer.buildTree(rootId, { callerCwd: '/work', signal: controller.signal }),
+    error => error.name === 'AbortError',
+  )
+})
+
+test('R7: end-only and repeated starts are retained as separate run history', async () => {
+  const { groupLive } = await import('../lib/indexer.js')
+  const records = [
+    { v: 1, kind: 'end', at: 10, runId: 'end-only', childId: 'c', parentSessionId: 'p', stopReason: 'error', output: [] },
+    { v: 1, kind: 'start', at: 20, runId: 'r', childId: 'c', parentSessionId: 'p', local: true },
+    { v: 1, kind: 'start', at: 30, runId: 'r', childId: 'c', parentSessionId: 'p', local: true },
+    { v: 1, kind: 'end', at: 40, runId: 'r', childId: 'c', parentSessionId: 'p', stopReason: 'completed', output: [{ type: 'text', text: 'second' }] },
+  ]
+  const entry = groupLive(records).get('c')
+  assert.equal(entry.runs.length, 3)
+  assert.ok(entry.runs.some(run => run.runId === 'end-only' && run.start === null && run.end !== null))
+  assert.equal(entry.runs.filter(run => run.runId === 'r').length, 2)
+  const withEnd = entry.runs.filter(run => run.runId === 'r' && run.end !== null)
+  assert.equal(withEnd.length, 1)
 })

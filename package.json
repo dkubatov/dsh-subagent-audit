@@ -18,7 +18,8 @@
     "docs",
     "icon.svg",
     "README.md",
-    "PLAN.md"
+    "PLAN.md",
+    "scripts"
   ],
   "dsh": {
     "bundle": {
@@ -27,6 +28,6 @@
   },
   "scripts": {
     "test": "node --test",
-    "check": "node --check index.js && for f in lib/*.js tests/*.js tests/helpers/*.js; do node --check \"$f\"; done"
+    "check": "node scripts/check.mjs"
   }
 }

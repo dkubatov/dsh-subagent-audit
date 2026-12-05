@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { apply } from '../index.js'
@@ -8,33 +8,41 @@ import {
   externalChildId,
   nativeChildId,
   rootId,
-  sessionQuery,
   sessions,
 } from './helpers/fixtures.js'
 import { createFakeCtx } from './helpers/fake-ctx.js'
 
 async function setup(directory) {
-  const { ctx, tools, services, dispose } = createFakeCtx()
-  services.sessionQuery = sessionQuery()
-  services.workingDirectory = { get: () => directory }
-  apply(ctx, { dataDir: directory })
-  const tool = tools.get('subagent_audit')
-  assert.ok(tool, 'subagent_audit tool is registered')
-  // The caller's recorded working directory scopes which sessions may be audited;
-  // the working-directory service decides where the export is written.
-  const exec = {
-    agent: {
-      id: rootId,
-      session: { id: rootId, header: { cwd: '/work' } },
+  const workspace = path.join(directory, 'workspace')
+  await mkdir(workspace, { recursive: true })
+  const map = new Map()
+  for (const [id, entry] of sessions()) {
+    map.set(id, { ...entry, header: { ...entry.header, cwd: workspace } })
+  }
+  const query = {
+    async readSession(id) {
+      const entry = map.get(id)
+      if (entry === undefined) throw new Error('missing')
+      return { session: entry.header, events: entry.events }
     },
   }
-  return { tool, exec, dispose }
+  const { ctx, tools, services, dispose } = createFakeCtx()
+  services.sessionQuery = query
+  services.workingDirectory = { get: () => workspace }
+  apply(ctx, { dataDir: directory, recordLive: false })
+  const tool = tools.get('subagent_audit')
+  assert.ok(tool, 'subagent_audit tool is registered')
+  const exec = {
+    agent: { id: rootId, session: { id: rootId, header: { cwd: workspace } } },
+    signal: new AbortController().signal,
+  }
+  return { tool, exec, workspace, dispose }
 }
 
 test('registers the tool and serves tree/read/export actions', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-tool-'))
   try {
-    const { tool, exec, dispose } = await setup(directory)
+    const { tool, exec, workspace, dispose } = await setup(directory)
 
     const tree = await tool.execute({ action: 'tree' }, exec)
     assert.match(tree, /agent-1/)
@@ -51,7 +59,7 @@ test('registers the tool and serves tree/read/export actions', async () => {
 
     const summary = await tool.execute({ action: 'export', out_dir: 'bundle' }, exec)
     assert.match(summary, /Exported subagent audit/)
-    const manifest = JSON.parse(await readFile(path.join(directory, 'bundle', 'manifest.json'), 'utf8'))
+    const manifest = JSON.parse(await readFile(path.join(workspace, 'bundle', 'manifest.json'), 'utf8'))
     assert.equal(manifest.counts.runs, 2)
     assert.equal(manifest.counts.native, 1)
     assert.equal(manifest.counts.external, 1)
@@ -109,9 +117,10 @@ test('read resolves a child by id, name or label and clamps max_chars', async ()
 test('the export location falls back from a failing service to the session header', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-tool-'))
   try {
-    // Sessions scoped to the temp directory so authorization passes while exports stay inside it.
+    const workspace = path.join(directory, 'workspace')
+    await mkdir(workspace)
     const map = new Map()
-    for (const [id, entry] of sessions()) map.set(id, { ...entry, header: { ...entry.header, cwd: directory } })
+    for (const [id, entry] of sessions()) map.set(id, { ...entry, header: { ...entry.header, cwd: workspace } })
     const query = {
       async readSession(id) {
         const entry = map.get(id)
@@ -119,22 +128,22 @@ test('the export location falls back from a failing service to the session heade
         return { session: entry.header, events: entry.events }
       },
     }
-    const headerExec = { agent: { id: rootId, session: { id: rootId, header: { cwd: directory } } } }
+    const headerExec = { agent: { id: rootId, session: { id: rootId, header: { cwd: workspace } } } }
 
     const throwing = createFakeCtx()
     throwing.services.sessionQuery = query
     throwing.services.workingDirectory = { get() { throw new Error('no projection') } }
-    apply(throwing.ctx, { dataDir: directory })
-    const summary = await throwing.tools.get('subagent_audit').execute({ action: 'export', out_dir: 'header-out' }, headerExec)
-    assert.match(summary, /Directory: header-out$/m)
+    apply(throwing.ctx, { dataDir: directory, recordLive: false })
+    const summary = await throwing.tools.get('subagent_audit').execute({ action: 'export', out_dir: 'header-out-1' }, headerExec)
+    assert.match(summary, /Directory: header-out-1$/m)
     assert.match(summary, /Native child traces are under subagents\//)
     throwing.dispose()
 
     const bare = createFakeCtx()
     bare.services.sessionQuery = query
-    apply(bare.ctx, { dataDir: directory })
-    const bareSummary = await bare.tools.get('subagent_audit').execute({ action: 'export', out_dir: 'header-out' }, headerExec)
-    assert.match(bareSummary, /Manifest: header-out\/manifest.json/)
+    apply(bare.ctx, { dataDir: directory, recordLive: false })
+    const bareSummary = await bare.tools.get('subagent_audit').execute({ action: 'export', out_dir: 'header-out-2' }, headerExec)
+    assert.match(bareSummary, /Manifest: header-out-2\/manifest.json/)
     assert.match(bareSummary, /External children have no internal trace/)
     bare.dispose()
   } finally {

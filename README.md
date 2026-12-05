@@ -12,7 +12,7 @@ UI не изменяется: обогащение доступно только
 
 ## Статус
 
-**Phase 1 реализована, покрыта тестами и прошла security-review (замечания из PR #1 исправлены).** Плагин ещё не установлен в живой профиль DSH и не проверен на реальной сессии — установка требует отдельного разрешения. План и границы фаз — [PLAN.md](PLAN.md).
+**Phase 1 реализована; исправления независимого security-ревью R1–R11 внесены.** Плагин не установлен в живой профиль DSH и не проверен на реальной сессии — установка и интеграционные проверки требуют отдельного разрешения. Daybreak Security Review нового HEAD — обязательный gate; его результат фиксируется в PR, а не в этом файле. План и границы фаз — [PLAN.md](PLAN.md).
 
 ## Репозиторий
 
@@ -28,7 +28,7 @@ UI не изменяется: обогащение доступно только
 
 - `tree` — дерево субагентов для сессии (по умолчанию текущей);
 - `read` — транскрипт нативного ребёнка либо граница внешнего;
-- `export` — audit-бандл в каталог внутри cwd.
+- `export` — audit-бандл в новый каталог внутри cwd.
 
 Примеры запросов:
 
@@ -38,10 +38,17 @@ subagent_audit action=read name=agent-1
 subagent_audit action=export out_dir=audit/run-1
 ```
 
+### Workspace scoping
+
+Аудит доступен только для сессий, чей записанный `cwd` совпадает с `cwd` вызывающей сессии или лежит внутри него. Это проверяется для корневой сессии и для каждого ребёнка. Чужой корень — ошибка; чужой ребёнок показывается без prompt/output/tool args/route и без trace-файлов. Вызывающая сессия без записанного `cwd` не может аудировать ничего. Эффективный `cwd` экспорта также обязан лежать внутри авторизованного workspace.
+
 ### Формат экспорта
+
+Каждый `export` создаёт **новый** каталог; существующий каталог, включая предыдущий audit-бандл, не переиспользуется. Абсолютные `out_dir`, `..`, symlink-родители за пределами workspace и symlink-цели отклоняются. Каталог создаётся эксклюзивно, файлы — через `wx` (не перезаписывают чужие файлы и не следуют symlink). При ошибке удаляются только созданные этим экспортом пути.
 
 ```text
 manifest.json
+.gitignore
 parent.raw.jsonl
 parent.enriched.jsonl
 parent.chat.md
@@ -50,21 +57,36 @@ subagents/<childId>.raw.jsonl   # только нативные
 subagents/<childId>.chat.md     # только нативные
 ```
 
-- `.gitignore` — игнорирует весь каталог экспорта, чтобы сырые логи не попали в коммит.
+- `.gitignore` (`*`) — дополнительный барьер, не контроль доступа.
 - `parent.raw.jsonl` — исходный лог родителя без изменений.
 - `parent.enriched.jsonl` — те же события плюс `audit`-ссылки на дочерний запуск у `tool/call`, `subagent/catalog` и settlement-сообщений.
-- `parent.chat.md` — читаемый лог чата; вызовы субагентов раскрыты inline (input, output, ссылка на трассу).
-- `subagents.jsonl` — одна машиночитаемая запись на ребёнка: вход, выход, статус, доступность трассы.
+- `parent.chat.md` — читаемый лог чата; вызовы субагентов раскрыты inline (input, output, ссылка на трассу). Блоки не обрезаются.
+- `subagents.jsonl` — одна запись на ребёнка с историей `runs` (runId, input, output, status), входом, выходом, статусом и доступностью трассы. Для continuable-ребёнка старые запуски не смешиваются с новым: верхние поля относятся к последнему запуску, история — в `runs`.
+- Для fork-ребёнка учитывается `inheritedEventCount`: catalog/tool calls/settlement/descriptor берутся только из собственного суффикса; унаследованный префикс не создаёт ложных детей.
 
 ### Live-запись
 
-Lifecycle-события `subagent/start`/`subagent/end` и точная корреляция с вызовом инструмента через `tools/execute` пишутся в:
+Lifecycle-события `subagent/start`/`subagent/end` и корреляция с вызовом инструмента через `tools/execute` пишутся в:
 
 ```text
 $DSH_HOME/state/subagent-audit/runs.jsonl
 ```
 
-Экспорт работает и по одним сохранённым сессиям; live-записи добавляют точную привязку input к child и fallback для финального ответа. Файл создаётся с правами `0600` (каталог — `0700`): записи содержат промпты и ответы субагентов всех воркспейсов профиля.
+Корреляция использует `AsyncLocalStorage` вокруг dispatch, поэтому перекрывающиеся асинхронные делегирования не забирают input друг друга. Если надёжного frame нет, `input = null`; плагин не выдаёт догадку за exact. Собственный `subagent_audit` и `excludedToolNames` не считаются делегированиями. Запуски связываются по `runId` и проверенному `parentSessionId`.
+
+Файл создаётся с правами `0600`, каталог — `0700` (POSIX). Записи содержат промпты и ответы субагентов профиля; автоматической ротации нет. При достижении лимита новые записи не пишутся, старые не удаляются; `runs.jsonl` нужно архивировать/ротировать вручную.
+
+### Лимиты
+
+| Настройка | По умолчанию | Поведение |
+|---|---:|---|
+| `maxDepth` | 12 | глубже — `limits.depthTruncated` |
+| `maxSessions` | 200 | превышение — model-safe `limit-exceeded` |
+| `maxEventsPerSession` | 200000 | превышение — `limit-exceeded`, без частичного аудита |
+| `maxStoreBytes` | 10 MiB | чтение/запись store ограничены; `limits.liveStoreTruncated` |
+| `maxStoreRecords` | 50000 | чтение store ограничено |
+| `maxExportBytes` | 50 MiB | экспорт отклоняется без записи файлов |
+| `maxReadChars` | 20000 | `read` обрезает результат и помечает это |
 
 ## Структура
 
@@ -74,14 +96,16 @@ cordis.patch.yml
 index.js
 lib/
   catalog.js    # parsing session events + matching
-  config.js
-  export.js     # audit bundle + path safety
-  indexer.js    # tree/model builder
-  recorder.js   # live subagent lifecycle recording
-  render.js     # Markdown rendering
-  store.js      # append-only JSONL
+  config.js     # limits and defaults
+  export.js     # new-directory bundle + path safety
+  indexer.js    # tree/model builder + run history
+  recorder.js   # ALS lifecycle recording
+  render.js     # full Markdown rendering
+  store.js      # bounded, private JSONL
   tool.js       # subagent_audit tool
   util.js
+  workspace.js  # cwd normalization/scoping
+scripts/check.mjs
 tests/
 locale/
 docs/DETAIL.md
@@ -97,20 +121,20 @@ npm test
 npm run check
 ```
 
-`npm test` — 73 unit-теста (parsing/matching, tree, export, path safety, workspace scoping, recorder, corrupt data); по `node --test --experimental-test-coverage` все модули `lib/` покрыты по строкам на 100 %. `npm run check` — `node --check` для всех модулей и тестов.
+`npm test` — 100 unit-тестов: workspace scoping, export path safety, symlink/parallel export, fork inheritance/cycles, ALS correlation, runId history, limits/cancellation, truncation, private modes, corrupt data. `npm run check` — переносимый Node.js-скрипт `node --check` для всех JS/MJS-файлов.
+
+Проверено на Linux (Node.js 24.21.0). Windows-прогон **NOT RUN**; Windows ACL для `0600/0700` не эквивалентен POSIX mode и требует отдельной проверки.
 
 ### Daybreak Security Review — обязательный gate
 
-Definition of Done этого репозитория требует security-review в режиме diff для
-диапазона PR и отсутствия открытых находок Critical/High. Процедура, формат
-доказательств в PR и порядок работы с находками — [docs/SECURITY-GATE.md](docs/SECURITY-GATE.md);
-политика безопасности и инварианты — [SECURITY.md](SECURITY.md).
+Definition of Done требует security-review в режиме diff для диапазона PR и отсутствия открытых находок Critical/High. Процедура, формат доказательств в PR и порядок работы с находками — [docs/SECURITY-GATE.md](docs/SECURITY-GATE.md); политика безопасности и инварианты — [SECURITY.md](SECURITY.md).
 
 ## Ограничения
 
-- Внутренние reasoning/tool calls внешних провайдеров DSH не получает. Phase 1 фиксирует их границу и финальный результат; глубокий перехват конкретного runtime — phase 2.
-- Аудит ограничен воркспейсом вызывающей сессии: доступны только сессии, чей записанный `cwd` совпадает с рабочим каталогом вызывающей сессии или лежит внутри него. `session_id` из другого воркспейса — ошибка; дочерняя сессия вне воркспейса показывается без содержимого (`trace.reason = "unauthorized"`), live-записи такого ребёнка не используются. У вызывающей сессии без записанного `cwd` аудит невозможен.
-- Экспорт разрешён только внутри cwd; абсолютные пути и выход за пределы рабочего каталога отклоняются. Существующий каталог допускается, только если это предыдущий экспорт (`manifest.json` с `format: dsh-subagent-audit/v1`), иначе файлы проекта не перезаписываются.
-- Ошибки чтения сессий доходят до модели в виде безопасных кодов (`session log is unavailable`, `session target is outside the caller workspace`); полный текст пишется в лог оператора.
+- Внутренние reasoning/tool calls внешних провайдеров DSH не получает. Phase 1 фиксирует их границу и финальный ответ; глубокий перехват конкретного runtime — phase 2.
+- Аудит ограничен воркспейсом вызывающей сессии; чужие сессии не читаются, чужие дети показываются без содержимого (`trace.reason = "unauthorized"`).
+- Экспорт — только в новый каталог внутри cwd; существующие каталоги и абсолютные пути отклоняются.
+- Ошибки чтения сессий доходят до модели только безопасными кодами; полный текст — в лог оператора.
+- Markdown-экспорт содержит исходный текст сессий; redaction не выполняется, публиковать raw logs нельзя.
 - Новые session event types не добавляются; audit store — plugin-owned данные.
 - Нет Client UI.

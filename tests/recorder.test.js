@@ -229,3 +229,112 @@ test('a start that finds only already-bound frames is recorded without input', a
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test('R4: overlapping async delegations keep their own input via ALS', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-recorder-'))
+  try {
+    const config = resolveConfig({ dataDir: directory })
+    const store = new JsonlStore(directory, 'runs.jsonl', { warn() {} })
+    const { ctx, dispose } = createFakeCtx()
+    installRecorder(ctx, config, store, { warn() {} })
+
+    ctx.on('tools/execute', async (exec, next) => {
+      await new Promise(resolve => setTimeout(resolve, exec.delay))
+      ctx.emit('subagent/start', {
+        runId: exec.runId,
+        provider: 'subagent',
+        parentSessionId: 'parent-1',
+        id: exec.childId,
+        local: true,
+      })
+      return next()
+    })
+
+    await Promise.all([
+      ctx.waterfall('tools/execute', {
+        callId: 'call-A', name: 'subagent', arguments: { prompt: 'A' }, agent: { id: 'parent-1' },
+        delay: 20, runId: 'run-A', childId: 'child-A',
+      }),
+      ctx.waterfall('tools/execute', {
+        callId: 'call-B', name: 'subagent', arguments: { prompt: 'B' }, agent: { id: 'parent-1' },
+        delay: 5, runId: 'run-B', childId: 'child-B',
+      }),
+    ])
+
+    const records = await store.readAll()
+    const byChild = new Map(records.filter(record => record.kind === 'start').map(record => [record.childId, record]))
+    assert.equal(byChild.get('child-A').input.toolCallId, 'call-A')
+    assert.deepEqual(byChild.get('child-A').input.args, { prompt: 'A' })
+    assert.equal(byChild.get('child-B').input.toolCallId, 'call-B')
+    assert.deepEqual(byChild.get('child-B').input.args, { prompt: 'B' })
+    dispose()
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('R4: the audit tool itself and configured exclusions never become delegations', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-recorder-'))
+  try {
+    const config = resolveConfig({ dataDir: directory, excludedToolNames: ['subagent_custom'] })
+    const store = new JsonlStore(directory, 'runs.jsonl', { warn() {} })
+    const { ctx, dispose } = createFakeCtx()
+    installRecorder(ctx, config, store, { warn() {} })
+
+    for (const name of ['subagent_audit', 'subagent_custom']) {
+      await ctx.waterfall('tools/execute', { callId: `call-${name}`, name, arguments: { prompt: 'x' }, agent: { id: 'parent-1' } })
+      ctx.emit('subagent/start', {
+        runId: `run-${name}`, provider: 'subagent', parentSessionId: 'parent-1', id: `child-${name}`, local: true,
+      })
+    }
+
+    const records = await store.readAll()
+    assert.equal(records.length, 2)
+    assert.equal(records[0].input, null)
+    assert.equal(records[1].input, null)
+    dispose()
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('R4: nested delegation dispatch uses the inner frame, not the outer one', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-recorder-'))
+  try {
+    const config = resolveConfig({ dataDir: directory })
+    const store = new JsonlStore(directory, 'runs.jsonl', { warn() {} })
+    const { ctx, dispose } = createFakeCtx()
+    installRecorder(ctx, config, store, { warn() {} })
+
+    ctx.on('tools/execute', async (exec, next) => {
+      if (exec.callId === 'inner') {
+        ctx.emit('subagent/start', {
+          runId: 'run-inner', provider: 'subagent', parentSessionId: 'parent-1', id: 'child-inner', local: true,
+        })
+        return next()
+      }
+      if (exec.callId === 'outer') {
+        await ctx.waterfall('tools/execute', {
+          callId: 'inner', name: 'subagent', arguments: { prompt: 'inner' }, agent: { id: 'parent-1' },
+        })
+        ctx.emit('subagent/start', {
+          runId: 'run-outer', provider: 'subagent', parentSessionId: 'parent-1', id: 'child-outer', local: true,
+        })
+        return next()
+      }
+      return next()
+    })
+
+    await ctx.waterfall('tools/execute', {
+      callId: 'outer', name: 'subagent', arguments: { prompt: 'outer' }, agent: { id: 'parent-1' },
+    })
+
+    const records = await store.readAll()
+    const byChild = new Map(records.filter(record => record.kind === 'start').map(record => [record.childId, record]))
+    assert.deepEqual(byChild.get('child-inner').input.args, { prompt: 'inner' })
+    assert.deepEqual(byChild.get('child-outer').input.args, { prompt: 'outer' })
+    dispose()
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})

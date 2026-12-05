@@ -132,9 +132,9 @@ test('renderRunInline describes provider inference, unavailable traces and missi
     trace: { available: true, eventCount: 3, chatPath: 'subagents/c1.chat.md', rawPath: 'subagents/c1.raw.jsonl' },
   }, { maxBlock: 4 })
   assert.match(traced, /- Provider: `codex`$/m)
-  assert.match(traced, /- Trace: 3 events/)
+  assert.match(traced, /- Trace: 3 own events/)
   assert.match(traced, /\*\*Trace:\*\* \[chat\]\(subagents\/c1.chat.md\) · \[raw\]\(subagents\/c1.raw.jsonl\)/)
-  assert.match(traced, /> Do i\n\n\*\*Output/, 'maxBlock bounds long blocks')
+  assert.match(traced, /> Do i\n> \n> _\[block truncated at 4 characters; full data is in the raw log\]_/, 'maxBlock bounds long blocks visibly')
 
   const unknownTrace = renderRunInline({ ...base, trace: { available: false } })
   assert.match(unknownTrace, /- Trace: unavailable$/m)
@@ -200,9 +200,9 @@ test('renderRead truncates on a line boundary and renders external boundaries', 
   const external = tree.children.find(run => run.id === externalChildId)
 
   const short = renderRead(native, 300)
-  assert.match(short, /_… output truncated at 300 characters; use export for the full log\._\n$/)
+  assert.match(short, /_… output truncated at 300 characters; use action=export for the full bundle\._\n$/)
   const boundary = renderRead(native, 40)
-  assert.match(boundary, /_… output truncated at 40 characters; use export for the full log\._\n$/)
+  assert.match(boundary, /_… output truncated at 40 characters; use action=export for the full bundle\._\n$/)
   const full = renderRead(native, 200_000)
   assert.ok(!full.includes('truncated'))
 
@@ -231,4 +231,15 @@ test('renderRead truncates on a line boundary and renders external boundaries', 
   assert.match(sparse, /_\(no closing message recorded\)_/)
   assert.match(sparse, /Boundary error: provider rejected the run/)
   assert.equal(native.id, nativeChildId)
+})
+
+test('R5: requested models are labelled instead of presented as resolved', () => {
+  const text = renderRunInline({
+    id: 'c', name: 'c', mode: 'external', provider: 'codex',
+    status: 'completed',
+    input: { llmProvider: 'openai', model: 'requested-model', modelSource: 'requested' },
+    output: { text: '' },
+    trace: { available: false, reason: 'external-provider' },
+  })
+  assert.match(text, /LLM route: openai\/requested-model \(requested\)/)
 })

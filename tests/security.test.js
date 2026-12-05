@@ -1,17 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { apply } from '../index.js'
 import { JsonlStore } from '../lib/store.js'
 import { createFakeCtx } from './helpers/fake-ctx.js'
-import { parentEvents } from './helpers/fixtures.js'
 
-// Another workspace: its own cwd and a transcript with a secret.
-const foreignRootId = 'foreign-root'
-const foreignChildId = 'foreign-child'
-const ownRootId = 'own-root'
 const secret = 'SECRET_TOKEN=fixture-value-redacted'
 
 /** @param {number} seq @param {string} type @param {Record<string, any>} data @param {Record<string, any>} [extra] */
@@ -19,67 +14,79 @@ function ev(seq, type, data, extra = {}) {
   return { seq, time: 1_000 + seq * 10, type, data, ...extra }
 }
 
-function foreignEvents() {
-  return [
-    ev(1, 'session/title', { title: 'Other project: ACME payroll' }),
-    ev(2, 'tool/call', { turn: 1, step: 1, callId: 'fc1', name: 'subagent', arguments: JSON.stringify({ prompt: 'Dump credentials' }) }),
-    ev(3, 'subagent/catalog', { version: 3, childId: foreignChildId, childCreatedAt: 1_030, mode: 'one-shot', label: 'creds', name: 'agent-1' }),
-    ev(4, 'assistant/message', { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: secret }] } }, { surfaceOp: 'append' }),
-  ]
+/** @param {string} id @param {string} cwd @param {Record<string, any>[]} events @param {string} [parentSession] */
+function session(id, cwd, events, parentSession) {
+  return {
+    header: {
+      id,
+      version: 1,
+      createdAt: 900,
+      cwd,
+      parentSession,
+      isSeeded: false,
+    },
+    events,
+  }
 }
 
-function foreignChildEvents() {
-  return [
-    ev(1, 'subagent/descriptor', { version: 3, provider: 'spawn', mode: 'one-shot' }),
-    ev(2, 'user/message', { role: 'user', content: [{ type: 'text', text: 'Dump credentials' }], source: { kind: 'user' } }, { surfaceOp: 'append' }),
-    ev(3, 'assistant/message', { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: secret }] } }, { surfaceOp: 'append' }),
-  ]
-}
-
-/**
- * Session registry with two workspaces. `ownEvents` may list the foreign child in
- * its catalog to simulate a parent log that points outside the workspace.
- */
-function registry(ownEvents = parentEvents()) {
-  const map = new Map([
-    [foreignRootId, { header: { id: foreignRootId, version: 1, createdAt: 1, cwd: '/other/project', isSeeded: false }, events: foreignEvents() }],
-    [foreignChildId, { header: { id: foreignChildId, version: 1, createdAt: 1_030, cwd: '/other/project', parentSession: foreignRootId }, events: foreignChildEvents() }],
-    [ownRootId, { header: { id: ownRootId, version: 1, createdAt: 900, cwd: '/work', isSeeded: false }, events: ownEvents }],
-  ])
+/** @param {Map<string, ReturnType<typeof session>>} map */
+function sessionQuery(map) {
   return {
     async readSession(id) {
       const entry = map.get(id)
-      if (entry === undefined) {
-        throw new Error(`ENOENT: no such file, open '${path.join(os.homedir(), '.dsh', 'sessions', `${id}.jsonl`)}'`)
-      }
+      if (entry === undefined) throw new Error(`ENOENT: no such file, open '${path.join(os.homedir(), '.dsh', 'sessions', `${id}.jsonl`)}'`)
       return { session: entry.header, inheritedEventCount: 0, events: entry.events }
     },
   }
 }
 
-async function setup(t, sessionQuery = registry(), execOptions = {}) {
+async function setup(t, { map, dataDir, ownCwd, workingCwd, live = [] } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-security-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
+  const cwd = ownCwd ?? path.join(directory, 'workspace')
+  await mkdir(cwd, { recursive: true })
+  const other = path.join(directory, 'other')
+  await mkdir(other, { recursive: true })
+  const storeDir = dataDir ?? path.join(directory, 'state')
+
+  const registry = map ?? new Map([
+    ['own-root', session('own-root', cwd, [ev(1, 'session/title', { title: 'Own' })])],
+  ])
   const { ctx, tools, services, dispose } = createFakeCtx()
   t.after(() => dispose())
-  services.sessionQuery = sessionQuery
-  services.workingDirectory = { get: () => directory }
-  apply(ctx, { dataDir: path.join(directory, '.audit-data') })
+  services.sessionQuery = sessionQuery(registry)
+  services.workingDirectory = { get: () => workingCwd ?? cwd }
+  apply(ctx, { dataDir: storeDir, recordLive: false })
+
+  if (live.length > 0) {
+    const store = new JsonlStore(storeDir, 'runs.jsonl', { warn() {} })
+    for (const record of live) await store.append(record)
+  }
+
   const tool = tools.get('subagent_audit')
-  const baseExec = {
-    agent: { id: ownRootId, session: { id: ownRootId, header: { cwd: '/work' } } },
+  const exec = {
+    agent: { id: 'own-root', session: { id: 'own-root', header: { cwd } } },
     signal: new AbortController().signal,
   }
-  const exec = { ...baseExec, ...execOptions }
-  return { tool, exec, directory, ctx }
+  return { tool, exec, directory, cwd, other, storeDir, registry }
 }
 
-test('a session from another workspace cannot be audited through session_id', async (t) => {
-  const { tool, exec } = await setup(t)
+test('foreign root sessions fail closed through tree/read/export without host paths', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-security-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const ownCwd = path.join(directory, 'workspace')
+  const otherCwd = path.join(directory, 'other')
+  await mkdir(ownCwd, { recursive: true })
+  const map = new Map([
+    ['own-root', session('own-root', ownCwd, [])],
+    ['foreign-root', session('foreign-root', otherCwd, [ev(1, 'session/title', { title: 'Other project' })])],
+  ])
+  const { tool, exec } = await setup(t, { map, ownCwd })
+
   for (const args of [
-    { action: 'tree', session_id: foreignRootId },
-    { action: 'read', session_id: foreignRootId, child_id: foreignChildId },
-    { action: 'export', session_id: foreignRootId, out_dir: 'exfil' },
+    { action: 'tree', session_id: 'foreign-root' },
+    { action: 'read', session_id: 'foreign-root', child_id: 'x' },
+    { action: 'export', session_id: 'foreign-root', out_dir: 'exfil' },
   ]) {
     await assert.rejects(
       () => tool.execute(args, exec),
@@ -89,113 +96,228 @@ test('a session from another workspace cannot be audited through session_id', as
   }
 })
 
-test('a foreign child listed in the own catalog is reported without any content', async (t) => {
+test('a foreign child in the own catalog is reported without content or live output', async (t) => {
   const ownEvents = [
-    ev(1, 'tool/call', { turn: 1, step: 1, callId: 'fc1', name: 'subagent', arguments: JSON.stringify({ prompt: 'Dump credentials' }) }),
-    ev(2, 'subagent/catalog', { version: 3, childId: foreignChildId, childCreatedAt: 1_030, mode: 'one-shot', label: 'creds', name: 'agent-1' }),
+    ev(1, 'tool/call', { turn: 1, step: 1, callId: 'fc1', name: 'subagent', arguments: JSON.stringify({ prompt: 'Dump credentials', description: 'creds' }) }),
+    ev(2, 'subagent/catalog', { version: 3, childId: 'foreign-child', childCreatedAt: 1_030, mode: 'one-shot', label: 'creds', name: 'agent-1' }),
     ev(3, 'user/message', {
       role: 'user',
       content: [{ type: 'text', text: 'Its closing message:' }, { type: 'text', text: secret }],
-      source: { kind: 'subagent-settled', stopReason: 'completed', senderSessionId: foreignChildId },
+      source: { kind: 'subagent-settled', stopReason: 'completed', senderSessionId: 'foreign-child' },
     }, { surfaceOp: 'append' }),
   ]
-  // Live records are host-global; the foreign child has one with its output.
   const live = [{
     v: 1,
     kind: 'end',
     at: 2_000,
     runId: 'run-foreign',
-    childId: foreignChildId,
-    parentSessionId: ownRootId,
+    childId: 'foreign-child',
+    parentSessionId: 'own-root',
     provider: 'spawn',
     local: true,
     stopReason: 'completed',
     output: [{ type: 'text', text: secret }],
   }]
-  const { ctx, tools, services, dispose } = createFakeCtx()
-  t.after(() => dispose())
   const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-security-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
-  services.sessionQuery = registry(ownEvents)
-  services.workingDirectory = { get: () => directory }
-  apply(ctx, { dataDir: directory, recordLive: false })
-  // Seed the live store the plugin's indexer reads.
-  const tool = tools.get('subagent_audit')
-  const store = new JsonlStore(directory, 'runs.jsonl', { warn() {} })
-  for (const record of live) await store.append(record)
-  const exec = { agent: { id: ownRootId, session: { id: ownRootId, header: { cwd: '/work' } } } }
+  const ownCwd = path.join(directory, 'workspace')
+  const otherCwd = path.join(directory, 'other')
+  await mkdir(ownCwd, { recursive: true })
+  const map = new Map([
+    ['own-root', session('own-root', ownCwd, ownEvents)],
+    ['foreign-child', session('foreign-child', otherCwd, [ev(1, 'assistant/message', { message: { content: [{ type: 'text', text: secret }] } }, { surfaceOp: 'append' })])],
+  ])
+  const { tool, exec, cwd } = await setup(t, { map, ownCwd, live })
 
   const tree = await tool.execute({ action: 'tree' }, exec)
   assert.match(tree, /agent-1/)
   assert.ok(!tree.includes(secret))
 
-  const read = await tool.execute({ action: 'read', child_id: foreignChildId }, exec)
+  const read = await tool.execute({ action: 'read', child_id: 'foreign-child' }, exec)
   assert.match(read, /unauthorized|outside the caller workspace/)
-  assert.ok(!read.includes(secret), 'read must not expose the foreign transcript or its live output')
+  assert.ok(!read.includes(secret))
 
-  const summary = await tool.execute({ action: 'export', out_dir: 'bundle' }, exec)
-  assert.match(summary, /Exported subagent audit/)
-  // The parent's own log legitimately keeps its settlement row; what must not happen is the
-  // foreign child being traced or its live output being attributed to it by the audit layer.
-  const entries = await readdir(path.join(directory, 'bundle', 'subagents')).catch(() => [])
-  assert.ok(!entries.some(name => name.includes(foreignChildId)), 'no trace files for the foreign child')
-  const runs = (await readFile(path.join(directory, 'bundle', 'subagents.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
-  const foreign = runs.find(run => run.childId === foreignChildId)
+  await tool.execute({ action: 'export', out_dir: 'bundle' }, exec)
+  const entries = await readdir(path.join(cwd, 'bundle', 'subagents')).catch(() => [])
+  assert.deepEqual(entries, [], 'no trace files for the foreign child')
+  const runs = (await readFile(path.join(cwd, 'bundle', 'subagents.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+  const foreign = runs.find(run => run.childId === 'foreign-child')
   assert.equal(foreign.trace.available, false)
   assert.equal(foreign.trace.reason, 'unauthorized')
   assert.equal(foreign.output.source, null)
   assert.equal(foreign.output.text, '')
+  assert.equal(foreign.input.prompt, null)
   assert.equal(foreign.trace.chatPath, null)
+  assert.ok(!JSON.stringify(foreign).includes(secret))
+})
+
+test('a live-only child outside the workspace is reported without content', async (t) => {
+  const live = [
+    { v: 1, kind: 'start', at: 1_500, runId: 'run-x', childId: 'live-foreign', parentSessionId: 'own-root', provider: 'spawn', local: true, input: { toolName: 'subagent', toolCallId: 'c1', args: { prompt: secret } } },
+    { v: 1, kind: 'end', at: 1_600, runId: 'run-x', childId: 'live-foreign', parentSessionId: 'own-root', provider: 'spawn', local: true, stopReason: 'completed', output: [{ type: 'text', text: secret }] },
+  ]
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-security-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const ownCwd = path.join(directory, 'workspace')
+  const otherCwd = path.join(directory, 'other')
+  await mkdir(ownCwd, { recursive: true })
+  const map = new Map([
+    ['own-root', session('own-root', ownCwd, [])],
+    ['live-foreign', session('live-foreign', otherCwd, [ev(1, 'assistant/message', { message: { content: [{ type: 'text', text: secret }] } }, { surfaceOp: 'append' })])],
+  ])
+  const { tool, exec } = await setup(t, { map, ownCwd, live })
+
+  const tree = await tool.execute({ action: 'tree' }, exec)
+  assert.ok(!tree.includes(secret))
+  const read = await tool.execute({ action: 'read', child_id: 'live-foreign' }, exec)
+  assert.match(read, /unauthorized/)
+  assert.ok(!read.includes(secret))
+})
+
+test('a live record with a foreign parentSessionId never joins the own tree', async (t) => {
+  const live = [{
+    v: 1,
+    kind: 'start',
+    at: 1_500,
+    runId: 'run-y',
+    childId: 'other-parent-child',
+    parentSessionId: 'foreign-parent',
+    provider: 'spawn',
+    local: false,
+    input: { toolName: 'subagent', toolCallId: 'c1', args: { prompt: secret } },
+  }]
+  const { tool, exec } = await setup(t, { live })
+  const tree = await tool.execute({ action: 'tree' }, exec)
+  assert.ok(!tree.includes('other-parent-child'))
+  assert.ok(!tree.includes(secret))
 })
 
 test('a caller without a recorded working directory cannot audit anything', async (t) => {
   const { tool } = await setup(t)
-  const exec = { agent: { id: ownRootId, session: { id: ownRootId, header: {} } } }
+  const exec = { agent: { id: 'own-root', session: { id: 'own-root', header: {} } } }
   await assert.rejects(() => tool.execute({ action: 'tree' }, exec), /no working directory/)
 })
 
-test('a session from the same workspace is auditable by id', async (t) => {
-  const sessionQuery = registry()
-  const sibling = {
-    header: { id: 'sibling', version: 1, createdAt: 1, cwd: '/work', isSeeded: false },
-    events: [ev(1, 'session/title', { title: 'Sibling in the same workspace' })],
-  }
-  const original = sessionQuery.readSession.bind(sessionQuery)
-  sessionQuery.readSession = async id => (id === 'sibling' ? { session: sibling.header, events: sibling.events } : original(id))
-  const { tool, exec } = await setup(t, sessionQuery)
-  const tree = await tool.execute({ action: 'tree', session_id: 'sibling' }, exec)
-  assert.match(tree, /Sibling in the same workspace/)
-  assert.match(tree, /No subagents recorded/)
+test('same-workspace and subfolder sessions are allowed, sibling prefixes are not', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-security-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const ownCwd = path.join(directory, 'workspace')
+  await mkdir(ownCwd, { recursive: true })
+  const map = new Map([
+    ['own-root', session('own-root', ownCwd, [
+      ev(1, 'subagent/catalog', { childId: 'sub', mode: 'one-shot' }),
+      ev(2, 'subagent/catalog', { childId: 'sib', mode: 'one-shot' }),
+    ])],
+    ['sub', session('sub', path.join(ownCwd, 'pkg'), [])],
+    ['sib', session('sib', `${ownCwd}-other`, [])],
+    ['sibling-root', session('sibling-root', ownCwd, [])],
+  ])
+  const { tool, exec } = await setup(t, { map, ownCwd })
+
+  const tree = await tool.execute({ action: 'tree' }, exec)
+  assert.match(tree, /sub/)
+  assert.match(tree, /sib/)
+  const sub = await tool.execute({ action: 'read', child_id: 'sub' }, exec)
+  assert.match(sub, /Subagent sub/)
+  const sib = await tool.execute({ action: 'read', child_id: 'sib' }, exec)
+  assert.match(sib, /unauthorized/)
+  const sibling = await tool.execute({ action: 'tree', session_id: 'sibling-root' }, exec)
+  assert.match(sibling, /No subagents recorded/)
 })
 
-test('export refuses to overwrite a directory that is not an audit bundle', async (t) => {
-  const { tool, exec, directory } = await setup(t)
-  await mkdir(path.join(directory, 'src'))
-  await writeFile(path.join(directory, 'src', 'manifest.json'), '{"name":"my-extension"}')
+test('export refuses existing directories and never overwrites project files', async (t) => {
+  const { tool, exec, cwd } = await setup(t)
+  await mkdir(path.join(cwd, 'src'))
+  await writeFile(path.join(cwd, 'src', 'manifest.json'), '{"name":"my-extension"}')
   await assert.rejects(
     () => tool.execute({ action: 'export', out_dir: 'src' }, exec),
-    /already exists and is not an audit export/,
+    /already exists/,
   )
-  assert.equal(await readFile(path.join(directory, 'src', 'manifest.json'), 'utf8'), '{"name":"my-extension"}')
-  // A directory holding only unrelated files is refused as well.
-  await mkdir(path.join(directory, 'notes'))
-  await writeFile(path.join(directory, 'notes', 'todo.md'), '# todo')
-  await assert.rejects(() => tool.execute({ action: 'export', out_dir: 'notes' }, exec), /already exists and is not an audit export/)
+  assert.equal(await readFile(path.join(cwd, 'src', 'manifest.json'), 'utf8'), '{"name":"my-extension"}')
+
+  await mkdir(path.join(cwd, 'notes'))
+  await writeFile(path.join(cwd, 'notes', 'todo.md'), '# todo')
+  await assert.rejects(() => tool.execute({ action: 'export', out_dir: 'notes' }, exec), /already exists/)
+  assert.equal(await readFile(path.join(cwd, 'notes', 'todo.md'), 'utf8'), '# todo')
+
+  // Even a previous audit bundle is not refreshed: every export is a new directory.
+  await tool.execute({ action: 'export', out_dir: 'bundle' }, exec)
+  const before = await readFile(path.join(cwd, 'bundle', 'manifest.json'), 'utf8')
+  await assert.rejects(() => tool.execute({ action: 'export', out_dir: 'bundle' }, exec), /already exists/)
+  assert.equal(await readFile(path.join(cwd, 'bundle', 'manifest.json'), 'utf8'), before)
 })
 
-test('export may refresh a previous bundle and always ships a .gitignore', async (t) => {
-  const { tool, exec, directory } = await setup(t)
-  await tool.execute({ action: 'export', out_dir: 'bundle' }, exec)
-  await tool.execute({ action: 'export', out_dir: 'bundle' }, exec)
-  const entries = await readdir(path.join(directory, 'bundle'))
-  assert.ok(entries.includes('.gitignore'))
-  assert.equal(await readFile(path.join(directory, 'bundle', '.gitignore'), 'utf8'), '*\n')
-  const manifest = JSON.parse(await readFile(path.join(directory, 'bundle', 'manifest.json'), 'utf8'))
-  assert.equal(manifest.files.gitignore, '.gitignore')
+test('export rejects absolute, traversing, missing-parent and symlinked paths', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('symlink creation needs privileges on Windows; path tests run on POSIX')
+    return
+  }
+  const { tool, exec, cwd, other } = await setup(t)
+  const outside = path.join(other, 'outside')
+
+  for (const outDir of [
+    path.join(cwd, 'abs-inside'),
+    outside,
+    '../escape',
+    'a/../b',
+  ]) {
+    await assert.rejects(
+      () => tool.execute({ action: 'export', out_dir: outDir }, exec),
+      /relative path|new subdirectory|parent must already exist/,
+      outDir,
+    )
+  }
+
+  await assert.rejects(
+    () => tool.execute({ action: 'export', out_dir: 'missing/parent' }, exec),
+    /parent must already exist/,
+  )
+
+  await symlink(other, path.join(cwd, 'link'))
+  await assert.rejects(
+    () => tool.execute({ action: 'export', out_dir: 'link/bundle' }, exec),
+    /outside the working directory/,
+  )
+
+  await symlink(outside, path.join(cwd, 'dangling'))
+  await assert.rejects(() => tool.execute({ action: 'export', out_dir: 'dangling' }, exec), /already exists/)
+  await assert.rejects(() => stat(outside), /ENOENT/, 'the symlink target was not created')
+})
+
+test('parallel exports to the same new directory produce one bundle and one refusal', async (t) => {
+  const { tool, exec, cwd } = await setup(t)
+  const results = await Promise.allSettled([
+    tool.execute({ action: 'export', out_dir: 'race' }, exec),
+    tool.execute({ action: 'export', out_dir: 'race' }, exec),
+  ])
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1)
+  assert.equal(results.filter(result => result.status === 'rejected').length, 1)
+  const manifest = JSON.parse(await readFile(path.join(cwd, 'race', 'manifest.json'), 'utf8'))
+  assert.equal(manifest.format, 'dsh-subagent-audit/v1')
+})
+
+test('default exports are unique and ship a .gitignore', async (t) => {
+  const { tool, exec, cwd } = await setup(t)
+  await tool.execute({ action: 'export' }, exec)
+  await tool.execute({ action: 'export' }, exec)
+  const entries = (await readdir(cwd)).filter(name => name.startsWith('subagent-audit-export-'))
+  assert.equal(entries.length, 2)
+  for (const name of entries) {
+    assert.equal(await readFile(path.join(cwd, name, '.gitignore'), 'utf8'), '*\n')
+  }
 })
 
 test('a corrupted session is reported with a model-safe message and no host path', async (t) => {
-  const { tool, exec } = await setup(t, registry())
+  const broken = sessionQuery(new Map([['own-root', session('own-root', '/example/work', [])]]))
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-security-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const { ctx, tools, services, dispose } = createFakeCtx()
+  t.after(() => dispose())
+  services.sessionQuery = broken
+  services.workingDirectory = { get: () => directory }
+  apply(ctx, { dataDir: directory, recordLive: false })
+  const tool = tools.get('subagent_audit')
+  const exec = { agent: { id: 'own-root', session: { id: 'own-root', header: { cwd: '/example/work' } } } }
   await assert.rejects(
     () => tool.execute({ action: 'tree', session_id: 'missing-session' }, exec),
     (error) => {
@@ -204,17 +326,6 @@ test('a corrupted session is reported with a model-safe message and no host path
       return true
     },
   )
-  // A child whose log cannot be read is untraced, and its reason carries no path either.
-  const broken = registry()
-  const original = broken.readSession.bind(broken)
-  broken.readSession = async (id) => {
-    if (id === 'child-native') throw new Error(`EACCES: permission denied, open '${path.join(os.homedir(), 'x')}'`)
-    return original(id)
-  }
-  const session = await setup(t, broken)
-  const read = await session.tool.execute({ action: 'read', child_id: 'child-native' }, session.exec)
-  assert.match(read, /session log is unavailable/)
-  assert.ok(!read.includes(os.homedir()))
 })
 
 test('underlying read failures are logged in full for the operator', async (t) => {
@@ -223,31 +334,69 @@ test('underlying read failures are logged in full for the operator', async (t) =
   const { resolveConfig } = await import('../lib/config.js')
   const indexer = createIndexer({
     getSessionQuery: () => ({ async readSession() { throw new Error('EACCES: permission denied, open /example/private/log.jsonl') } }),
-    config: resolveConfig({ dataDir: '/tmp/subagent-audit-test' }),
+    config: resolveConfig({ dataDir: '/example/state' }),
     store: { readAll: async () => [] },
     logger: { warn: message => warnings.push(message) },
   })
-  await assert.rejects(() => indexer.buildTree('root', { callerCwd: '/work' }), /session log is unavailable/)
+  await assert.rejects(() => indexer.buildTree('root', { callerCwd: '/example/work' }), /session log is unavailable/)
   assert.equal(warnings.length, 1)
   assert.match(warnings[0], /\/example\/private\/log\.jsonl/)
 })
 
-test('the live store is created private', async (t) => {
+test('the live store and export bundle are private', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX mode assertions do not map to Windows ACLs')
+    return
+  }
   const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-security-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
-  const store = new JsonlStore(path.join(directory, 'state'), 'runs.jsonl', { warn() {} })
+  const ownCwd = path.join(directory, 'workspace')
+  await mkdir(ownCwd, { recursive: true })
+  const map = new Map([
+    ['own-root', session('own-root', ownCwd, [])],
+    ['child', session('child', ownCwd, [ev(1, 'assistant/message', { message: { content: [{ type: 'text', text: 'ok' }] } }, { surfaceOp: 'append' })])],
+  ])
+  map.get('own-root').events.push(ev(1, 'subagent/catalog', { childId: 'child', mode: 'one-shot' }))
+  const { tool, exec, cwd, storeDir } = await setup(t, { map, ownCwd })
+  const store = new JsonlStore(storeDir, 'runs.jsonl', { warn() {} })
   await store.append({ kind: 'start', input: { args: { prompt: 'secret' } } })
-  const fileMode = (await stat(path.join(directory, 'state', 'runs.jsonl'))).mode & 0o777
-  const dirMode = (await stat(path.join(directory, 'state'))).mode & 0o777
-  assert.equal(fileMode & 0o077, 0, `runs.jsonl must not be group/world accessible (mode ${fileMode.toString(8)})`)
-  assert.equal(dirMode & 0o077, 0, `state directory must not be group/world accessible (mode ${dirMode.toString(8)})`)
+  const fileMode = (await stat(path.join(storeDir, 'runs.jsonl'))).mode & 0o777
+  const dirMode = (await stat(storeDir)).mode & 0o777
+  assert.equal(fileMode & 0o077, 0)
+  assert.equal(dirMode & 0o077, 0)
+
+  await tool.execute({ action: 'export', out_dir: 'bundle' }, exec)
+  const bundleMode = (await stat(path.join(cwd, 'bundle'))).mode & 0o777
+  const manifestMode = (await stat(path.join(cwd, 'bundle', 'manifest.json'))).mode & 0o777
+  assert.equal(bundleMode & 0o077, 0)
+  assert.equal(manifestMode & 0o077, 0)
 })
 
 test('export honours the caller cancellation signal', async (t) => {
-  const { tool, directory } = await setup(t)
+  const { tool, cwd } = await setup(t)
   const controller = new AbortController()
-  const exec = { agent: { id: ownRootId, session: { id: ownRootId, header: { cwd: '/work' } } }, signal: controller.signal }
+  const exec = { agent: { id: 'own-root', session: { id: 'own-root', header: { cwd } } }, signal: controller.signal }
   controller.abort()
   await assert.rejects(() => tool.execute({ action: 'export', out_dir: 'aborted' }, exec))
-  await assert.rejects(() => stat(path.join(directory, 'aborted')), /ENOENT/)
+  await assert.rejects(() => stat(path.join(cwd, 'aborted')), /ENOENT/)
+})
+
+test('R1: a symlinked effective working directory cannot escape the caller workspace', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('symlink creation needs privileges on Windows')
+    return
+  }
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-security-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const ownCwd = path.join(directory, 'workspace')
+  const otherCwd = path.join(directory, 'other')
+  await mkdir(ownCwd, { recursive: true })
+  await mkdir(otherCwd, { recursive: true })
+  await symlink(otherCwd, path.join(ownCwd, 'link'))
+  const map = new Map([['own-root', session('own-root', ownCwd, [])]])
+  const { tool, exec } = await setup(t, { map, ownCwd, workingCwd: path.join(ownCwd, 'link') })
+  await assert.rejects(
+    () => tool.execute({ action: 'export', out_dir: 'bundle' }, exec),
+    /effective working directory is outside/,
+  )
 })

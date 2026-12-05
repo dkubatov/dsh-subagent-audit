@@ -18,7 +18,10 @@ export const inject = ['tools']
 export function apply(ctx, rawConfig = {}) {
   const config = resolveConfig(rawConfig)
   const logger = ctx.logger ?? console
-  const store = new JsonlStore(config.dataDir, 'runs.jsonl', logger)
+  const store = new JsonlStore(config.dataDir, 'runs.jsonl', logger, {
+    maxBytes: config.maxStoreBytes,
+    maxRecords: config.maxStoreRecords,
+  })
 
   ctx.effect(() => installRecorder(ctx, config, store, logger), 'subagent-audit: recorder')
 

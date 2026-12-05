@@ -149,3 +149,32 @@ test('matching skips calls after the catalog row and falls back when a live id i
   const none = matchCatalogsToCalls({ catalogs: [{ childId: 'z', name: null, label: null, seq: 1, time: 0 }], calls: [] })
   assert.equal(none.size, 0)
 })
+
+test('R6: exact matches are reserved before heuristic assignment', () => {
+  const catalogs = [
+    { childId: 'a', name: null, label: 'Same', seq: 10, time: 100 },
+    { childId: 'b', name: null, label: 'Same', seq: 20, time: 200 },
+  ]
+  const calls = [
+    { callId: 'c1', toolName: 'subagent', args: { description: 'Same' }, seq: 5, time: 100 },
+    { callId: 'c2', toolName: 'subagent', args: { description: 'Same' }, seq: 6, time: 100 },
+  ]
+  const matches = matchCatalogsToCalls({
+    catalogs,
+    calls,
+    liveByChild: new Map([['a', { toolCallId: 'c2' }]]),
+  })
+  assert.equal(matches.get('a').call.callId, 'c2')
+  assert.equal(matches.get('a').confidence, 'exact')
+  assert.equal(matches.get('b').call.callId, 'c1')
+  assert.equal(matches.get('b').confidence, 'label')
+})
+
+test('R4: the plugin audit tool can be excluded from delegation calls', () => {
+  const events = [
+    { seq: 1, time: 1, type: 'tool/call', data: { callId: 'a', name: 'subagent_audit', arguments: '{}' } },
+    { seq: 2, time: 2, type: 'tool/call', data: { callId: 'b', name: 'subagent', arguments: '{}' } },
+  ]
+  const calls = parseSubagentToolCalls(events, /^subagent(?:_|$)/u, ['subagent_audit'])
+  assert.deepEqual(calls.map(call => call.callId), ['b'])
+})
