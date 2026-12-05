@@ -12,7 +12,7 @@ import { parentEvents } from './helpers/fixtures.js'
 const foreignRootId = 'foreign-root'
 const foreignChildId = 'foreign-child'
 const ownRootId = 'own-root'
-const secret = 'AWS_SECRET_ACCESS_KEY=AKIA-REDACTED-TEST'
+const secret = 'SECRET_TOKEN=fixture-value-redacted'
 
 /** @param {number} seq @param {string} type @param {Record<string, any>} data @param {Record<string, any>} [extra] */
 function ev(seq, type, data, extra = {}) {

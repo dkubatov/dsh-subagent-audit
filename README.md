@@ -85,6 +85,8 @@ lib/
 tests/
 locale/
 docs/DETAIL.md
+docs/SECURITY-GATE.md
+SECURITY.md
 icon.svg
 ```
 
@@ -96,6 +98,13 @@ npm run check
 ```
 
 `npm test` — 73 unit-теста (parsing/matching, tree, export, path safety, workspace scoping, recorder, corrupt data); по `node --test --experimental-test-coverage` все модули `lib/` покрыты по строкам на 100 %. `npm run check` — `node --check` для всех модулей и тестов.
+
+### Daybreak Security Review — обязательный gate
+
+Definition of Done этого репозитория требует security-review в режиме diff для
+диапазона PR и отсутствия открытых находок Critical/High. Процедура, формат
+доказательств в PR и порядок работы с находками — [docs/SECURITY-GATE.md](docs/SECURITY-GATE.md);
+политика безопасности и инварианты — [SECURITY.md](SECURITY.md).
 
 ## Ограничения
 

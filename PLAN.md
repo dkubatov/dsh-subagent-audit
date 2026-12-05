@@ -64,6 +64,12 @@ Session events (хранятся в логах, доступны через `ses
 
 Инструментировать конкретный внешний runtime (например, `dsh-subagent-codex-next`) и передавать reasoning/assistant/tool-call/tool-result в plugin-owned store. API инструмента не меняется; добавляется provider hook `ctx.subagentAudit.recordFrame()`. Требует форка/патча runtime и проверки протокола.
 
+## Definition of Done
+
+Задача закрывается только после прохождения обязательного gate — Daybreak
+Security Review в режиме diff с отсутствием открытых находок Critical/High.
+Правила: `AGENTS.md` (Definition of Done), `docs/SECURITY-GATE.md`, `SECURITY.md`.
+
 ## Ограничения
 
 - Не изменять DSH core, живой профиль и `dsh-subagents-plugin`.
