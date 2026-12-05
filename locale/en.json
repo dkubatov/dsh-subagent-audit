@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Subagent audit",
+    "description": "Records subagent runs and exports chat logs enriched with native traces and external-agent boundaries.",
+    "detail": "docs/DETAIL.md"
+  }
+}

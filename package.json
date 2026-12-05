@@ -1,0 +1,32 @@
+{
+  "name": "dsh-subagent-audit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Host-only DSH plugin: records subagent runs and exports chat logs enriched with native traces and external-agent boundaries.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "PLAN.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check index.js && for f in lib/*.js tests/*.js tests/helpers/*.js; do node --check \"$f\"; done"
+  }
+}

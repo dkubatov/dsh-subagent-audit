@@ -1,40 +1,74 @@
 # План: плагин аудита субагентов DSH
 
-Статус: **черновик, не утверждён**. Реализация начинается после подтверждения пользователем.
+Статус: **phase 1 реализована** (22 unit-теста, `node --check`). Плагин не установлен в живой профиль и не проверен на реальной сессии — установка требует отдельного разрешения. UI-изменения не нужны; обогащение — только в экспорте логов для анализа. Решение пользователя от 2026-12-05.
 
 ## Цель
 
-Создать Host-only bundle `dsh-subagent-audit`, который дополняет session log и Trajectory:
+Host-only bundle `dsh-subagent-audit`, который дополняет session log и Trajectory:
 
 - восстанавливает дерево субагентов по сохранённым сессиям;
-- даёт полную трассу локальных детей: reasoning, assistant-текст, tool calls/results;
-- логирует внешних детей на границе DSH: prompt, provider/model/effort (если известны), время, stop reason, финальный ответ;
-- помечает недоступность внутренней трассы внешнего провайдера;
-- экспортирует audit-бандл JSONL + Markdown;
-- предоставляет hook для будущего глубокого аудита внешних провайдеров.
+- даёт полную трассу нативных детей: reasoning, assistant-текст, tool calls/results;
+- фиксирует внешних детей на границе DSH: входные параметры, provider/model/effort (если известны), время, stop reason, финальный ответ;
+- честно помечает недоступность внутренней трассы внешнего провайдера;
+- экспортирует audit-бандл для анализа: raw/enriched JSONL + Markdown;
+- не меняет UI и не добавляет новых session event types.
 
-## Фаза 1 — аудит по существующим логам + границы внешних
+## Подтверждённые API DSH 0.2.2-rc.5
 
-1. Host-only bundle: `package.json` с `dsh.bundle.patch`, `cordis.patch.yml`, `index.js`, locale/icon/README.
-2. Live recorder: подписка на `subagent/start`/`subagent/end`, JSONL store в `$DSH_HOME/state/subagent-audit`.
-3. Indexer: parent events (`subagent/catalog`, tool calls/results, settlement notices), `sessionQuery.traceSession` для локальных детей.
-4. Transcript reader: локальные child sessions читаются полностью; внешние — boundary metadata + final answer.
-5. Tool `subagent_audit`:
-   - `tree` — дерево субагентов;
-   - `read` — транскрипт одного ребёнка;
-   - `export` — manifest/runs/transcripts.
-6. Provider hook `ctx.subagentAudit.recordFrame()` — API и формат для будущей deep-инструментации; текущие провайдеры его не вызывают.
-7. Тесты: parsing, matching, authorization, export, live recorder, external unavailable, corrupt data.
-8. Установка локального bundle через Plugins → Add plugin; проверка в новой сессии.
+Host events:
 
-## Фаза 2 — глубокий аудит внешних провайдеров
+- `subagent/start(info: SubagentRunInfo)` — `runId`, `provider`, `parentSessionId`, `id`, `local`;
+- `subagent/end(info: SubagentRunEndInfo)` — те же поля + `stopReason`, `lastAssistantMessage?`;
+- `tools/execute(exec, next)` — waterfall вокруг вызова инструмента; даёт `name`, `arguments`, `callId`, `agent`.
 
-Отдельный этап: инструментировать конкретный внешний runtime (например, Codex subscription) и передавать reasoning/assistant/tool-call/tool-result через `ctx.subagentAudit.recordFrame()`. Требует форка/патча runtime и проверки протокола; API инструмента не меняется.
+Session events (хранятся в логах, доступны через `sessionQuery.readSession`):
+
+- `subagent/catalog` в логе родителя — `childId`, `childCreatedAt`, `mode` (`one-shot`/`continuable`/`external`/`unknown`), `label?`, `name?`;
+- `subagent/descriptor` в логе нативного ребёнка — `provider`, `mode`, `label?`, `agentProvider?`, `agentModel?`, `agentReasoningEffort?`;
+- settlement-сообщение в логе родителя (`user/message` с `source.kind = "subagent-settled"`) — `senderSessionId`, `stopReason`, summary и closing text.
+
+Сервисы:
+
+- `sessionQuery.readSession(sessionId)` — полный лог сессии;
+- `sessionQuery.traceSession(sessionId)` — родословная; доступна как fallback, phase 1 строит дерево по `subagent/catalog`;
+- `subagents.listDescendants(rootSessionId)` — live-дерево; не требуется для offline-экспорта.
+
+Важно: `subagent/catalog` — не Host event, а session event. Внешние дети не имеют локальной сессии, поэтому их внутренняя трасса недоступна по определению.
+
+## Phase 1 — аудит по логам + граница внешних (реализована)
+
+1. Host-only bundle: `package.json` с `dsh.bundle.patch`, `cordis.patch.yml`, `index.js`, `lib/`, `locale/`, `icon.svg`, docs.
+2. Live recorder: `subagent/start`/`subagent/end` + корреляция с `tools/execute`; JSONL в `$DSH_HOME/state/subagent-audit`.
+3. Offline indexer: `subagent/catalog` + `tool/call` родителя; для нативных детей — `sessionQuery.readSession(childId)`; для внешних — settlement + live record, без фейковой трассы.
+4. Tool `subagent_audit`:
+   - `tree` — дерево субагентов и статусы;
+   - `read` — транскрипт одного ребёнка (нативный) или граница (внешний);
+   - `export` — audit-бандл в каталог внутри cwd.
+5. Export: `manifest.json`, `parent.raw.jsonl`, `parent.enriched.jsonl`, `parent.chat.md`, `subagents.jsonl`, `subagents/<id>.raw.jsonl`, `subagents/<id>.chat.md`.
+6. Тесты: parsing/matching, export path safety, enrichment, external unavailable, корреляция recorder, corrupt data.
+7. Установка локального bundle через Plugins → Add plugin — только после отдельного разрешения пользователя.
+
+## Формат экспорта
+
+`parent.enriched.jsonl` — те же события родителя, что и в raw, плюс необязательное поле `audit`:
+
+- на `tool/call`: `{ runId, childId, name, mode, local }`;
+- на `subagent/catalog`: `{ childId, name, mode, label }`;
+- на settlement-сообщении: `{ childId, stopReason }`.
+
+`subagents.jsonl` — одна запись на ребёнка: входные параметры, финальный ответ, stop reason, наличие трассы и путь к ней.
+
+`parent.chat.md` — читаемый лог чата; вызовы субагентов раскрыты inline (input/output/link на трассу). `subagents/<id>.chat.md` — читаемая трасса нативного ребёнка. Внешние дети получают явную пометку «internal trace unavailable».
+
+## Phase 2 — глубокий аудит внешних провайдеров
+
+Инструментировать конкретный внешний runtime (например, `dsh-subagent-codex-next`) и передавать reasoning/assistant/tool-call/tool-result в plugin-owned store. API инструмента не меняется; добавляется provider hook `ctx.subagentAudit.recordFrame()`. Требует форка/патча runtime и проверки протокола.
 
 ## Ограничения
 
-- Не изменять DSH core, существующий профиль и `dsh-subagents-plugin`.
+- Не изменять DSH core, живой профиль и `dsh-subagents-plugin`.
 - Не добавлять новые session event types; audit store — plugin-owned данные.
-- Внешние внутренние reasoning/tool calls недоступны до фазы 2; UI/вывод должен явно это показывать.
+- Внешние внутренние reasoning/tool calls недоступны до phase 2; вывод это явно показывает.
 - Экспорт только внутри cwd; cross-workspace доступ запрещён.
-- Нет Client UI в фазе 1; результат — model-facing tool + audit files.
+- Нет Client UI в phase 1; результат — model-facing tool + audit files.
+- Не устанавливать плагин в живой профиль без отдельного разрешения.

@@ -1,0 +1,62 @@
+# Subagent audit
+
+Host-only plugin that records subagent runs and exports a session log enriched
+with subagent session data. There is no Client UI.
+
+## What it records
+
+- **Native children** (local sessions): the full event trace — reasoning,
+  assistant messages, tool calls, tool results, turns, and the durable
+  `subagent/descriptor` with the resolved provider/model/effort.
+- **External children** (provider runs without a local session): the boundary
+  only — delegation input, provider, model/effort when declared, start/end time,
+  stop reason, and final answer. Their internal reasoning and tool calls are not
+  exposed to DSH and are marked unavailable.
+- **Parent catalog**: creation label, child name, mode, and child id from
+  `subagent/catalog` session events.
+
+Live lifecycle records are appended to
+`$DSH_HOME/state/subagent-audit/runs.jsonl`. The export works from durable
+session logs even for runs executed before the plugin was installed; live
+records add exact tool-call correlation when present.
+
+## Tool
+
+The model-facing tool `subagent_audit` has three actions:
+
+- `tree` — list the subagent tree for a session (current session by default);
+- `read` — return one native transcript or one external boundary;
+- `export` — write an audit bundle into a directory inside the working
+  directory.
+
+`read` accepts `child_id` or `name`. `export` accepts an optional `out_dir`
+relative to the working directory; absolute paths and paths escaping the
+working directory are rejected.
+
+## Export bundle
+
+```text
+manifest.json
+parent.raw.jsonl
+parent.enriched.jsonl
+parent.chat.md
+subagents.jsonl
+subagents/<childId>.raw.jsonl   # native only
+subagents/<childId>.chat.md     # native only
+```
+
+- `parent.raw.jsonl` is the unmodified parent event log.
+- `parent.enriched.jsonl` adds an `audit` object to delegation calls, catalog
+  rows, and settlement notices, linking them to a child run.
+- `parent.chat.md` is a readable chat log with each subagent delegation expanded
+  inline (input, final answer, trace link). Native traces link to
+  `subagents/<childId>.chat.md` and `.raw.jsonl`.
+- `subagents.jsonl` is one machine-readable record per child with input,
+  output, status, and trace availability.
+
+## Limitations
+
+- External providers expose no internal trace; this is shown explicitly and is
+  the target of a later deep-instrumentation phase.
+- The export writes only inside the session working directory.
+- Phase 1 has no Client UI and adds no new session event types.
