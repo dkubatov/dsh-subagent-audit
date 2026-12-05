@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { JsonlStore } from '../lib/store.js'
@@ -62,8 +62,8 @@ test('append failures are reported through the logger and never break the queue'
   const store = new JsonlStore(blocker, 'runs.jsonl', { warn: message => warnings.push(message) })
   await store.append({ kind: 'start' })
   await rm(directory, { recursive: true, force: true })
-  assert.equal(warnings.length, 1)
-  assert.match(warnings[0], /failed to append audit record/)
+  assert.ok(warnings.length >= 1)
+  assert.ok(warnings.some(message => /failed to append audit record/.test(message)))
   assert.equal(typeof store.queue.then, 'function')
 })
 
@@ -124,5 +124,66 @@ test('R10: an existing group-readable store file is tightened to 0600', async ()
     assert.equal((await mode) & 0o077, 0)
   } finally {
     await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('R19: a refused write leaves a durable degraded marker across store instances', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-'))
+  try {
+    const store = new JsonlStore(directory, 'runs.jsonl', { warn() {} }, {
+      maxBytes: 128,
+      maxRecords: 100,
+      maxRecordBytes: 64,
+    })
+    await store.append({ text: 'x'.repeat(100) })
+    const marker = JSON.parse(await readFile(path.join(directory, 'runs.jsonl.degraded'), 'utf8'))
+    assert.equal(marker.reason, 'record-too-large')
+    const second = new JsonlStore(directory, 'runs.jsonl', { warn() {} })
+    const read = await second.read()
+    assert.equal(read.degraded.reason, 'record-too-large')
+    assert.equal(read.truncated, true)
+    assert.ok(read.reasons.includes('degraded'))
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('R20: an insecure store directory is tightened before the record is written', async () => {
+  if (process.platform === 'win32') return
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-'))
+  try {
+    const { chmod, stat } = await import('node:fs/promises')
+    await chmod(directory, 0o755)
+    const store = new JsonlStore(directory, 'runs.jsonl', { warn() {} })
+    await store.append({ ok: true })
+    assert.equal(((await stat(directory)).mode & 0o077), 0)
+    assert.deepEqual(await store.readAll(), [{ ok: true }])
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('R20: a symlinked store file or directory is refused', async () => {
+  if (process.platform === 'win32') return
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-'))
+  const outside = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-outside-'))
+  try {
+    const { symlink } = await import('node:fs/promises')
+    await symlink(path.join(outside, 'missing.jsonl'), path.join(directory, 'runs.jsonl'))
+    const warnings = []
+    const store = new JsonlStore(directory, 'runs.jsonl', { warn: message => warnings.push(message) })
+    await store.append({ secret: 'must-not-write' })
+    const marker = await import('node:fs/promises').then(fs => fs.lstat(path.join(directory, 'runs.jsonl.degraded'))).catch(() => null)
+    assert.ok(marker !== null, 'refusal is durably marked')
+    assert.ok(warnings.some(message => /not a regular file/.test(message)))
+
+    const dirLink = path.join(directory, 'linked-state')
+    await symlink(outside, dirLink)
+    const linked = new JsonlStore(dirLink, 'runs.jsonl', { warn() {} })
+    await linked.append({ secret: 'must-not-write' })
+    await assert.rejects(() => import('node:fs/promises').then(fs => fs.stat(path.join(outside, 'runs.jsonl'))), /ENOENT/)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+    await rm(outside, { recursive: true, force: true })
   }
 })

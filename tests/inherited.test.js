@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createIndexer } from '../lib/indexer.js'
 import { resolveConfig } from '../lib/config.js'
 import { renderChildMarkdown } from '../lib/render.js'
+import { work } from './helpers/workspace.js'
 
 const rootId = 'root-fork'
 const childId = 'child-fork'
@@ -14,7 +15,7 @@ function event(seq, type, data, extra = {}) {
 test('fork children use their own suffix, not the inherited prefix', async () => {
   const sessions = new Map([
     [rootId, {
-      header: { id: rootId, version: 1, createdAt: 900, cwd: '/work', isSeeded: false },
+      header: { id: rootId, version: 1, createdAt: 900, cwd: work, isSeeded: false },
       events: [
         event(1, 'subagent/catalog', {
           version: 3,
@@ -32,7 +33,7 @@ test('fork children use their own suffix, not the inherited prefix', async () =>
         id: childId,
         version: 1,
         createdAt: 1_000,
-        cwd: '/work',
+        cwd: work,
         parentSession: rootId,
         origin: 'subagent',
         delegationDepth: 1,
@@ -101,7 +102,7 @@ test('fork children use their own suffix, not the inherited prefix', async () =>
     store: { readAll: async () => [] },
     logger: { warn() {} },
   })
-  const root = await indexer.buildTree(rootId, { callerCwd: '/work' })
+  const root = await indexer.buildTree(rootId, { callerCwd: work })
   const run = root.children[0]
 
   assert.equal(run.input.prompt, 'Fork task')

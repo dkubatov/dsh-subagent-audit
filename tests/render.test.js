@@ -11,10 +11,11 @@ import {
   renderTree,
 } from '../lib/render.js'
 import { externalChildId, nativeChildId, parentEvents, rootId, sessionQuery } from './helpers/fixtures.js'
+import { work } from './helpers/workspace.js'
 
 /** @param {Record<string, any>[]} events @param {string} id */
 function eventLog(events, id = rootId) {
-  return { id, header: { id, cwd: '/work' }, events, children: [], counts: { runs: 0, native: 0, external: 0, untraced: 0 } }
+  return { id, header: { id, cwd: work }, events, children: [], counts: { runs: 0, native: 0, external: 0, untraced: 0 } }
 }
 
 test('renderTree lists nested runs and reports an empty tree', async () => {
@@ -24,7 +25,7 @@ test('renderTree lists nested runs and reports an empty tree', async () => {
     store: { readAll: async () => [] },
     logger: { warn() {} },
   })
-  const tree = await indexer.buildTree(rootId, { callerCwd: '/work' })
+  const tree = await indexer.buildTree(rootId, { callerCwd: work })
   const text = renderTree(tree)
   assert.match(text, /# Subagent tree/)
   assert.match(text, /Root: `root-session` — Audit fixture/)
@@ -46,7 +47,7 @@ test('renderParentMarkdown expands delegation calls and other tool traffic', asy
     store: { readAll: async () => [] },
     logger: { warn() {} },
   })
-  const tree = await indexer.buildTree(rootId, { callerCwd: '/work' })
+  const tree = await indexer.buildTree(rootId, { callerCwd: work })
   const runs = tree.children
   const markdown = renderParentMarkdown({ ...tree, cwd: null }, runs)
   assert.match(markdown, /^# Audit fixture — subagent audit/)
@@ -69,8 +70,8 @@ test('renderParentMarkdown expands delegation calls and other tool traffic', asy
     { seq: 29, time: 1_290, type: 'tool/result', data: { message: { toolCallId: 'c-unknown', content: [] } } },
     { seq: 30, time: 1_300, type: 'turn/start', data: { turn: 3 } },
   ]
-  const rich = renderParentMarkdown({ ...tree, cwd: '/work', events: extra }, runs)
-  assert.match(rich, /- Working directory: `\/work`/)
+  const rich = renderParentMarkdown({ ...tree, cwd: work, events: extra }, runs)
+  assert.ok(rich.includes(`- Working directory: \`${work}\``))
   assert.ok(rich.includes('<details><summary>Reasoning</summary>\n\n```\nVisible thought\n```\n\n</details>'), 'reasoning of appended messages is rendered')
   assert.ok(!rich.includes('Think hard'), 'replaced assistant messages are skipped')
   assert.ok(!rich.includes('system note'), 'non-user messages are skipped')
@@ -147,7 +148,7 @@ test('renderChildMarkdown renders the trace and marks inherited prefixes', async
     store: { readAll: async () => [] },
     logger: { warn() {} },
   })
-  const tree = await indexer.buildTree(rootId, { callerCwd: '/work' })
+  const tree = await indexer.buildTree(rootId, { callerCwd: work })
   const native = tree.children.find(run => run.id === nativeChildId)
   const markdown = renderChildMarkdown({ ...native, session: { events: [...native.session.events, { type: 'subagent/catalog', data: { childId: 'nested-x', mode: 'continuable' } }] }, trace: { ...native.trace, chatPath: 'x', rawPath: 'subagents/c.raw.jsonl' } })
   assert.match(markdown, /^# Subagent agent-1 — Research task/)
@@ -195,7 +196,7 @@ test('renderRead truncates on a line boundary and renders external boundaries', 
     store: { readAll: async () => [] },
     logger: { warn() {} },
   })
-  const tree = await indexer.buildTree(rootId, { callerCwd: '/work' })
+  const tree = await indexer.buildTree(rootId, { callerCwd: work })
   const native = tree.children.find(run => run.id === nativeChildId)
   const external = tree.children.find(run => run.id === externalChildId)
 

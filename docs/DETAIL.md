@@ -43,24 +43,35 @@ bundle, is refused without changes.
 
 ## Scope and safety
 
-- Only sessions whose recorded working directory is the calling session's
-  directory or a subfolder of it can be audited. A `session_id` from another
-  workspace is refused; a child listed by the parent but recorded elsewhere is
-  shown without any content (`trace.reason: "unauthorized"`), and its live
-  records are not used. A caller without a recorded working directory cannot
-  audit anything.
+- Only sessions whose recorded working directory is canonically (realpath)
+  the calling session's directory or a subfolder of it can be audited. Lexical
+  matches and unresolved/missing cwds are not accepted. A `session_id` from
+  another workspace is refused; a child listed by the parent but recorded
+  elsewhere is shown without any content (`trace.reason: "unauthorized"`), and
+  its live records are not used. A caller without a resolvable recorded working
+  directory cannot audit anything.
+- Trace authorization is independent of trace availability. A local or
+  ambiguous child whose session is unavailable, over budget, or not proven
+  authorized never contributes live prompt/output/args/route. An external
+  child is accepted only when the catalog/live parent and run agree; a
+  local/external mode conflict fails closed.
 - Session-store failures reach the model as safe codes only; the full error
   goes to the operator log.
-- The live store is created with `0600` permissions inside a `0700` directory.
-  Export directories/files use `0700`/`0600` on POSIX. Windows ACLs are not
-  equivalent to POSIX modes and were not verified.
+- The live store and export check permissions before writing sensitive data:
+  existing directories/files must be tightened successfully or the write is
+  refused; symlinks are refused and writes use `O_NOFOLLOW`. Export
+  directories/files use `0700`/`0600` on POSIX. Windows ACLs are not equivalent
+  to POSIX modes and were not verified.
 - Every export bundle contains a `.gitignore` that ignores the whole bundle;
   this is an additional barrier, not access control.
 - Store reads/writes and the tree walk are bounded by documented limits
-  (sessions, events per session, store bytes/records, export bytes, depth) and
-  observe the caller cancellation signal. Truncation is reported in root
-  `limits` and rendered output; the plugin never presents incomplete data as a
-  complete pass.
+  (sessions, events per session, store bytes/records, generated runs, export
+  bytes, depth) and observe the caller cancellation signal. Truncation is
+  reported in root `limits` and rendered output; the plugin never presents
+  incomplete data as a complete pass.
+- A refused live-store write records a durable `.degraded` marker. Later reads
+  report `degraded`/`truncated` even after a restart; the marker is not a
+  substitute for operator rotation.
 - Fork children are parsed from their own event suffix only
   (`inheritedEventCount`); inherited catalog rows do not create children.
 - The traversal is cycle-safe and duplicate-safe.
@@ -81,9 +92,11 @@ subagents/<childId>.chat.md     # native only
 - `parent.enriched.jsonl` adds an `audit` object to delegation calls, catalog
   rows, and settlement notices, linking them to a child run.
 - `parent.chat.md` is a readable chat log with each subagent delegation expanded
-  inline (input, final answer, trace link). Native traces link to
-  `subagents/<childId>.chat.md` and `.raw.jsonl`. Content is not silently
-  shortened: only `read` applies an overall `max_chars` cap and marks the cut.
+  inline. For continuable children each activation is rendered separately with
+  its own prompt/output/status; a settlement is attributed only to the run it
+  follows. Native traces link to `subagents/<childId>.chat.md` and
+  `.raw.jsonl`. Content is not silently shortened: only `read` applies an
+  overall `max_chars` cap and marks the cut.
 - `subagents.jsonl` is one machine-readable record per child with input,
   output, status, trace availability, and the `runs` history for live
   activations.
@@ -96,4 +109,8 @@ subagents/<childId>.chat.md     # native only
   directory, and never replaces an existing directory.
 - Raw logs are not redacted. Treat exported Markdown/JSONL as sensitive and do
   not publish them.
+- Export uses fresh-directory and exclusive-file creation, but path operations
+  are still subject to a theoretical TOCTOU window if an attacker can swap a
+  parent directory concurrently. This residual risk is documented for Human
+  Review; it is not silently accepted.
 - Phase 1 has no Client UI and adds no new session event types.

@@ -7,6 +7,7 @@ import { resolveConfig } from '../lib/config.js'
 import { createIndexer } from '../lib/indexer.js'
 import { enrichParentEvents, exportAudit, resolveExportDir, serializeRun } from '../lib/export.js'
 import { renderRead } from '../lib/render.js'
+import { work } from './helpers/workspace.js'
 import {
   externalChildId,
   nativeChildId,
@@ -22,7 +23,7 @@ async function treeFor(directory, options = {}) {
     store: { readAll: async () => [] },
     logger: { warn() {} },
   })
-  return { tree: await indexer.buildTree(options.rootId ?? rootId, { callerCwd: '/work' }), config }
+  return { tree: await indexer.buildTree(options.rootId ?? rootId, { callerCwd: work }), config }
 }
 
 test('exports raw, enriched, chat and per-child files', async () => {
@@ -96,14 +97,14 @@ test('long export content is preserved; read marks only its own truncation', asy
     const longResult = `RESULT-BEGIN ${'x'.repeat(20_000)} RESULT-END`
     const map = new Map([
       ['long-root', {
-        header: { id: 'long-root', version: 1, createdAt: 1, cwd: '/work' },
+        header: { id: 'long-root', version: 1, createdAt: 1, cwd: work },
         events: [
           { seq: 1, time: 1, type: 'tool/call', data: { callId: 'lc', name: 'subagent', arguments: JSON.stringify({ prompt: longPrompt, description: 'Long' }) } },
           { seq: 2, time: 2, type: 'subagent/catalog', data: { childId: 'long-child', mode: 'one-shot', label: 'Long', name: 'agent-long', childCreatedAt: 2 } },
         ],
       }],
       ['long-child', {
-        header: { id: 'long-child', version: 1, createdAt: 2, cwd: '/work', parentSession: 'long-root' },
+        header: { id: 'long-child', version: 1, createdAt: 2, cwd: work, parentSession: 'long-root' },
         events: [
           { seq: 1, time: 3, type: 'subagent/descriptor', data: { version: 3, provider: 'spawn', mode: 'one-shot' } },
           { seq: 2, time: 4, type: 'user/message', data: { content: [{ type: 'text', text: longPrompt }], source: { kind: 'user' } }, surfaceOp: 'append' },
@@ -146,7 +147,7 @@ test('export refuses a bundle above the configured size limit and leaves no dire
     const huge = 'z'.repeat(300_000)
     const map = new Map([
       ['huge-root', {
-        header: { id: 'huge-root', version: 1, createdAt: 1, cwd: '/work' },
+        header: { id: 'huge-root', version: 1, createdAt: 1, cwd: work },
         events: [{ seq: 1, time: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: huge }] } }, surfaceOp: 'append' }],
       }],
     ])
@@ -253,6 +254,38 @@ test('export counts fall back to the runs when the root carries none', async () 
     assert.equal(manifest.root.cwd, '/from-header')
     assert.equal(manifest.root.title, null)
     assert.match(manifest.generatedAt, /^\d{4}-\d{2}-\d{2}T/)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('R19: the export budget includes the manifest and all files', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-export-'))
+  try {
+    const events = []
+    for (let index = 0; index < 1_200; index += 1) {
+      events.push({
+        seq: index + 1,
+        time: index + 1,
+        type: 'subagent/catalog',
+        data: { childId: `external-${index}`, mode: 'external', label: `L${index}`, name: `agent-${index}`, childCreatedAt: index },
+      })
+    }
+    const query = {
+      async readSession() {
+        return { session: { id: 'manifest-root', version: 1, createdAt: 1, cwd: work }, inheritedEventCount: 0, events }
+      },
+    }
+    const { tree, config } = await treeFor(directory, {
+      sessionQuery: query,
+      rootId: 'manifest-root',
+      config: { maxExportBytes: 256 * 1024 },
+    })
+    await assert.rejects(
+      () => exportAudit({ root: tree, cwd: directory, outDir: 'manifest-too-big', config }),
+      /exceeds the export size limit/,
+    )
+    await assert.rejects(() => readdir(path.join(directory, 'manifest-too-big')), /ENOENT/)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

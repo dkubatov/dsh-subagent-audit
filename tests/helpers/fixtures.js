@@ -1,4 +1,5 @@
 /** Deterministic session fixtures shared by the tests. */
+import { work } from './workspace.js'
 
 /** @param {number} seq @param {string} type @param {Record<string, any>} data @param {Record<string, any>} [extra] */
 function event(seq, type, data, extra = {}) {
@@ -23,7 +24,7 @@ export function parentEvents() {
         provider: 'deepseek',
         model: 'deepseek-chat',
         reasoning_effort: 'high',
-        cwd: '/work',
+        cwd: work,
       }),
     }),
     event(3, 'subagent/catalog', {
@@ -163,7 +164,7 @@ export function nativeChildEvents() {
 export function sessions() {
   return new Map([
     [rootId, {
-      header: { id: rootId, version: 1, createdAt: 900, cwd: '/work', isSeeded: false },
+      header: { id: rootId, version: 1, createdAt: 900, cwd: work, isSeeded: false },
       events: parentEvents(),
     }],
     [nativeChildId, {
@@ -171,7 +172,7 @@ export function sessions() {
         id: nativeChildId,
         version: 1,
         createdAt: 1_020,
-        cwd: '/work',
+        cwd: work,
         parentSession: rootId,
         origin: 'subagent',
         delegationDepth: 1,
