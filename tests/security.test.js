@@ -229,7 +229,7 @@ test('underlying read failures are logged in full for the operator', async (t) =
   })
   await assert.rejects(() => indexer.buildTree('root', { callerCwd: '/work' }), /session log is unavailable/)
   assert.equal(warnings.length, 1)
-  assert.match(warnings[0], /\/srv\/private\/log\.jsonl/)
+  assert.match(warnings[0], /\/example\/private\/log\.jsonl/)
 })
 
 test('the live store is created private', async (t) => {
