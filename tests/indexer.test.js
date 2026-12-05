@@ -14,12 +14,13 @@ function build(options = {}) {
   const config = resolveConfig({ dataDir: '/tmp/subagent-audit-test' })
   const store = { readAll: async () => options.live ?? [] }
   const indexer = createIndexer({
-    getSessionQuery: () => options.sessionQuery ?? sessionQuery(),
+    getSessionQuery: () => options.sessionQuery === null ? null : options.sessionQuery ?? sessionQuery(),
     config,
     store,
     logger: { warn() {} },
   })
-  return indexer.buildTree(rootId)
+  const callerCwd = options.callerCwd === null ? undefined : options.callerCwd ?? '/work'
+  return indexer.buildTree(rootId, { callerCwd })
 }
 
 test('builds a tree with native and external children', async () => {
@@ -114,4 +115,214 @@ test('a corrupt root session is a hard error', async () => {
     },
   }
   await assert.rejects(() => build({ sessionQuery: broken }), /cannot read session/)
+})
+
+test('a caller working directory is mandatory so the tree is always scoped', async () => {
+  await assert.rejects(() => build({ callerCwd: null }), /callerCwd is required/)
+  await assert.rejects(() => build({ callerCwd: '' }), /callerCwd is required/)
+})
+
+test('a missing sessionQuery service is a model-safe hard error', async () => {
+  await assert.rejects(() => build({ sessionQuery: null }), /cannot read session "root-session": session log service is unavailable/)
+})
+
+test('live runs without a catalog row join the tree and respect maxDepth', async () => {
+  const live = [
+    { v: 1, kind: 'start', at: 1_600, runId: 'run-a', childId: 'child-native', parentSessionId: rootId, provider: 'spawn', local: true, input: { toolCallId: 'nope' } },
+    { v: 1, kind: 'start', at: 1_700, runId: 'run-b', childId: 'ghost', parentSessionId: rootId, provider: 'codex', local: false },
+    { v: 1, kind: 'end', at: 1_800, runId: 'run-b', childId: 'ghost', parentSessionId: rootId, provider: 'codex', local: false, stopReason: 'error' },
+    { v: 1, kind: 'start', at: 1_650, runId: 'run-c', childId: 'other-parent-child', parentSessionId: 'someone-else', provider: 'spawn', local: true },
+    { kind: 'junk' },
+  ]
+  const tree = await build({ live })
+  assert.equal(tree.children.length, 3, 'catalog children plus the live-only ghost')
+  const ghost = tree.children.find(child => child.id === 'ghost')
+  assert.equal(ghost.mode, 'external')
+  assert.equal(ghost.local, false)
+  assert.equal(ghost.status, 'error')
+  assert.equal(ghost.output.source, null, 'an end record without output contributes no text')
+  assert.equal(ghost.output.text, '')
+  assert.equal(ghost.startedAt, 1_700)
+  assert.equal(ghost.endedAt, 1_800)
+  assert.equal(ghost.name, null)
+  assert.equal(ghost.label, null)
+  assert.equal(ghost.trace.reason, 'external-provider')
+  assert.equal(ghost.runId, 'run-b')
+  assert.ok(!tree.children.some(child => child.id === 'other-parent-child'))
+  assert.deepEqual(tree.counts, { runs: 3, native: 1, external: 2, untraced: 0 })
+
+  // A live toolCallId that matches nothing falls back to the heuristic match.
+  const native = tree.children.find(child => child.id === nativeChildId)
+  assert.equal(native.toolCall.callId, 'call-native')
+  assert.notEqual(native.toolCall.confidence, 'exact')
+  assert.equal(native.runId, 'run-a')
+})
+
+test('nested children are read recursively and stop at maxDepth', async () => {
+  const map = sessionQuery().readSession && new Map()
+  const base = await import('./helpers/fixtures.js')
+  const nativeEvents = base.nativeChildEvents()
+  const nestedEvents = [
+    ...nativeEvents,
+    { seq: 8, time: 1_080, type: 'tool/call', data: { callId: 'call-deep', name: 'subagent', arguments: JSON.stringify({ prompt: 'Deep work', description: 'Deep' }) } },
+    { seq: 9, time: 1_090, type: 'subagent/catalog', data: { version: 3, childId: 'deep-child', childCreatedAt: 1_090, mode: 'one-shot', label: 'Deep', name: 'agent-3' } },
+  ]
+  map.set(rootId, { header: { id: rootId, version: 1, createdAt: 900, cwd: '/work' }, events: base.parentEvents() })
+  map.set(nativeChildId, { header: { id: nativeChildId, version: 1, createdAt: 1_020, cwd: '/work' }, events: nestedEvents })
+  map.set('deep-child', { header: { id: 'deep-child', version: 1, createdAt: 1_100, cwd: '/work' }, events: [{ seq: 1, time: 1_100, type: 'turn/end', data: { reason: { kind: 'max-tokens' } } }] })
+  const query = {
+    async readSession(id) {
+      const entry = map.get(id)
+      if (entry === undefined) throw new Error('missing')
+      return { session: entry.header, events: entry.events }
+    },
+  }
+  const tree = await build({ sessionQuery: query })
+  const native = tree.children.find(child => child.id === nativeChildId)
+  assert.equal(native.children.length, 1)
+  assert.equal(native.children[0].id, 'deep-child')
+  assert.equal(native.children[0].depth, 1)
+  assert.equal(native.children[0].status, 'max-tokens')
+  assert.equal(native.children[0].output.text, '')
+  assert.equal(native.children[0].input.prompt, 'Deep work')
+  assert.equal(native.children[0].endedAt, 1_100)
+  assert.deepEqual(tree.counts, { runs: 3, native: 2, external: 1, untraced: 0 })
+
+  const shallow = await build({ sessionQuery: query, maxDepth: 1 }).catch(() => null)
+  void shallow
+  const config = resolveConfig({ dataDir: '/tmp/subagent-audit-test', maxDepth: 1 })
+  const indexer = createIndexer({ getSessionQuery: () => query, config, store: { readAll: async () => [] }, logger: { warn() {} } })
+  const limited = await indexer.buildTree(rootId, { callerCwd: '/work', maxDepth: 64 })
+  assert.equal(limited.children.find(child => child.id === nativeChildId).children.length, 0, 'config maxDepth caps recursion')
+  assert.deepEqual(limited.counts, { runs: 2, native: 1, external: 1, untraced: 0 })
+})
+
+test('terminal statuses derive from the last turn/end of the child', async () => {
+  const reasons = { aborted: 'aborted', interrupted: 'aborted', blocked: 'refusal', error: 'error', 'max-tokens': 'max-tokens', forked: 'completed', weird: 'unknown', completed: 'completed' }
+  for (const [kind, expected] of Object.entries(reasons)) {
+    const map = new Map()
+    map.set(rootId, { header: { id: rootId, version: 1, createdAt: 900, cwd: '/work' }, events: [
+      { seq: 1, time: 1, type: 'subagent/catalog', data: { childId: 'c', mode: 'one-shot' } },
+    ] })
+    map.set('c', { header: { id: 'c', version: 1, createdAt: 1, cwd: '/work' }, events: [
+      { seq: 1, time: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'partial' }] } } },
+      { seq: 2, time: 2, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+      { seq: 3, time: 3, type: 'turn/end', data: { turn: 2, reason: { kind } } },
+    ] })
+    const tree = await build({ sessionQuery: { async readSession(id) { const e = map.get(id); if (!e) throw new Error('x'); return { session: e.header, events: e.events } } } })
+    assert.equal(tree.children[0].status, expected, kind)
+    assert.equal(tree.children[0].output.source, 'session')
+    assert.equal(tree.children[0].output.stopReason, null)
+    assert.equal(tree.children[0].endedAt, 3)
+  }
+  const running = await build({ live: [{ v: 1, kind: 'start', at: 1, childId: nativeChildId, parentSessionId: rootId, local: true, input: null }], sessionQuery: sessionQuery(new Map([[rootId, { header: { id: rootId, cwd: '/work' }, events: [{ seq: 1, type: 'subagent/catalog', data: { childId: nativeChildId, mode: 'one-shot' } }] }]])) })
+  assert.equal(running.children[0].status, 'running')
+  assert.equal(running.children[0].output.stopReason, null)
+  assert.equal(running.children[0].input.provider, null)
+})
+
+test('provider, route and label sources follow the documented precedence', async () => {
+  const map = new Map()
+  map.set(rootId, { header: { id: rootId, version: 1, createdAt: 900, cwd: '/work' }, events: [
+    { seq: 1, time: 1, type: 'tool/call', data: { callId: 'c1', name: 'subagent_codex', arguments: JSON.stringify({ prompt: 'P1', provider: 'openai', reasoningEffort: 'low', agentPreset: 'reviewer', cwd: '/work/child', description: 'D1' }) } },
+    { seq: 2, time: 2, type: 'subagent/catalog', data: { childId: 'c1', mode: 'unknown', childCreatedAt: 2 } },
+    { seq: 3, time: 3, type: 'tool/call', data: { callId: 'c2', name: 'subagent', arguments: 'not json' } },
+    { seq: 4, time: 4, type: 'subagent/catalog', data: { childId: 'c2', mode: 'one-shot', childCreatedAt: 4, label: 'Fallback label' } },
+    { seq: 5, time: 5, type: 'tool/call', data: { callId: 'c3', name: 'subagent_spawn', arguments: JSON.stringify({ prompt: 'P3', model: 'm3', name: 'named-3' }) } },
+    { seq: 6, time: 6, type: 'subagent/catalog', data: { childId: 'c3', mode: 'one-shot', childCreatedAt: 6, name: 'named-3' } },
+  ] })
+  map.set('c1', { header: { id: 'c1', version: 1, createdAt: 2, cwd: '/work/child', agentPreset: 'header-preset' }, events: [
+    { seq: 1, time: 2, type: 'subagent/descriptor', data: { provider: 'spawn', mode: 'one-shot', label: 'Descriptor label', agentProvider: 'deepseek', agentModel: 'deepseek-chat' } },
+  ] })
+  map.set('c2', { header: { id: 'c2', version: 1, createdAt: 4, cwd: '/work' }, events: [
+    { seq: 1, time: 4, type: 'user/message', data: { content: [{ type: 'text', text: 'First prompt' }], source: { kind: 'user' } }, surfaceOp: 'append' },
+    { seq: 2, time: 5, type: 'user/message', data: { content: [{ type: 'text', text: 'Second prompt' }], source: { kind: 'user' } }, surfaceOp: 'replace' },
+    { seq: 3, time: 6, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'Last answer' }] } }, surfaceOp: 'append' },
+  ] })
+  map.set('c3', { header: { id: 'c3', version: 1, createdAt: 6, cwd: '/work' }, events: [] })
+  const live = [
+    { v: 1, kind: 'start', at: 10, runId: 'run-3', childId: 'c3', parentSessionId: rootId, provider: 'live-provider', local: true, input: { toolCallId: 'c3' } },
+    { v: 1, kind: 'end', at: 20, runId: 'run-3', childId: 'c3', parentSessionId: rootId, provider: 'live-provider', local: true, stopReason: 'completed', output: [{ type: 'text', text: 'Live answer' }] },
+  ]
+  const tree = await build({ sessionQuery: { async readSession(id) { const e = map.get(id); if (!e) throw new Error('x'); return { session: e.header, events: e.events } } }, live })
+  const [c1, c2, c3] = tree.children
+
+  assert.equal(c1.provider, 'spawn')
+  assert.equal(c1.providerSource, 'descriptor')
+  assert.equal(c1.input.provider, 'spawn')
+  assert.equal(c1.input.requestedProvider, 'openai')
+  assert.equal(c1.input.llmProvider, 'deepseek')
+  assert.equal(c1.input.llmProviderSource, 'descriptor')
+  assert.equal(c1.input.model, 'deepseek-chat')
+  assert.equal(c1.input.reasoningEffort, 'low')
+  assert.equal(c1.input.cwd, '/work/child')
+  assert.equal(c1.input.agentPreset, 'reviewer')
+  assert.equal(c1.input.description, 'D1', 'the tool-call description wins over the descriptor label')
+  assert.equal(c1.label, 'D1')
+  assert.equal(c1.mode, 'unknown', 'a catalog mode is never rewritten by the descriptor')
+  assert.equal(c1.name, null)
+  assert.equal(c1.toolCall.confidence, 'heuristic')
+  assert.equal(c1.status, 'unknown')
+
+  assert.deepEqual(c2.toolCall.args, {}, 'invalid argument JSON is kept as an empty object')
+  assert.equal(c2.input.prompt, 'First prompt')
+  assert.equal(c2.output.text, 'Last answer')
+  assert.equal(c2.label, 'Fallback label')
+  assert.equal(c2.input.description, 'Fallback label')
+  assert.equal(c2.provider, 'subagent', 'the plain subagent tool infers its own name')
+  assert.equal(c2.providerSource, 'tool-name-inferred')
+  assert.equal(c2.input.llmProviderSource, null)
+  assert.equal(c2.input.agentPreset, null)
+  assert.equal(c2.local, true)
+  assert.equal(c2.createdAt, 4)
+  assert.equal(c2.startedAt, 4)
+  assert.equal(c2.endedAt, 6)
+
+  assert.equal(c3.provider, 'live-provider')
+  assert.equal(c3.providerSource, 'live')
+  assert.equal(c3.toolCall.confidence, 'exact')
+  assert.equal(c3.output.source, 'live')
+  assert.equal(c3.output.text, 'Live answer')
+  assert.equal(c3.status, 'completed')
+  assert.equal(c3.input.prompt, 'P3')
+  assert.equal(c3.input.llmProvider, null)
+  assert.equal(c3.input.model, 'm3')
+  assert.equal(c3.input.name, 'named-3')
+  assert.equal(c3.endedAt, 20)
+  assert.equal(c3.trace.eventCount, 0)
+  assert.equal(c3.trace.ownEventCount, 0)
+})
+
+test('a settlement without the closing marker falls back to its text blocks', async () => {
+  const map = new Map()
+  map.set(rootId, { header: { id: rootId, version: 1, createdAt: 900, cwd: '/work' }, events: [
+    { seq: 1, time: 1, type: 'subagent/catalog', data: { childId: 'c', mode: 'external' } },
+    { seq: 2, time: 2, type: 'user/message', data: { content: [{ type: 'text', text: 'Only text' }], source: { kind: 'subagent-settled', stopReason: 'aborted', senderSessionId: 'c' } }, surfaceOp: 'append' },
+  ] })
+  const tree = await build({ sessionQuery: { async readSession(id) { const e = map.get(id); return { session: e.header, events: e.events } } } })
+  assert.equal(tree.children[0].output.source, 'settlement')
+  assert.equal(tree.children[0].output.text, 'Only text')
+  assert.equal(tree.children[0].status, 'aborted')
+  assert.equal(tree.children[0].endedAt, 2)
+  assert.equal(tree.title, null)
+  assert.equal(tree.createdAt, 900)
+  assert.equal(tree.cwd, '/work')
+})
+
+test('sessions in a subfolder of the caller workspace are in scope, siblings are not', async () => {
+  const map = new Map()
+  map.set(rootId, { header: { id: rootId, version: 1, createdAt: 900, cwd: '/work' }, events: [
+    { seq: 1, time: 1, type: 'subagent/catalog', data: { childId: 'sub', mode: 'one-shot' } },
+    { seq: 2, time: 2, type: 'subagent/catalog', data: { childId: 'sib', mode: 'one-shot' } },
+  ] })
+  map.set('sub', { header: { id: 'sub', version: 1, createdAt: 1, cwd: '/work/packages/app' }, events: [] })
+  map.set('sib', { header: { id: 'sib', version: 1, createdAt: 2, cwd: '/workspace-other' }, events: [] })
+  const tree = await build({ sessionQuery: { async readSession(id) { const e = map.get(id); return { session: e.header, events: e.events } } } })
+  const sub = tree.children.find(c => c.id === 'sub')
+  assert.equal(sub.trace.available, true)
+  assert.equal(sub.endedAt, null, 'no timed event and no live record means no end time')
+  const sib = tree.children.find(c => c.id === 'sib')
+  assert.equal(sib.trace.available, false)
+  assert.equal(sib.trace.reason, 'unauthorized')
+  assert.deepEqual(tree.counts, { runs: 2, native: 1, external: 0, untraced: 1 })
 })

@@ -97,3 +97,55 @@ test('parseSubagentToolCalls keeps only the configured family', () => {
   assert.deepEqual(calls[0].args, { prompt: 'x' })
   assert.deepEqual(calls[1].args, {})
 })
+
+test('descriptor, last assistant content and first prompt handle missing data', async () => {
+  const { lastAssistantContent, parseDescriptor, firstUserPrompt, parseSubagentToolCalls, parseTitle, parseCatalog, parseSettlements, matchCatalogsToCalls } = await import('../lib/catalog.js')
+  assert.equal(parseDescriptor([]), undefined)
+  assert.equal(parseDescriptor([{ type: 'subagent/descriptor', data: 'bad' }]), undefined)
+  assert.deepEqual(lastAssistantContent([]), [])
+  assert.deepEqual(lastAssistantContent([{ type: 'assistant/message', data: { message: { content: [] } } }]), [])
+  assert.equal(firstUserPrompt([]), undefined)
+  assert.equal(firstUserPrompt([{ type: 'user/message', surfaceOp: 'replace', data: { content: [{ type: 'text', text: 'x' }], source: { kind: 'user' } } }]), undefined)
+  assert.equal(firstUserPrompt([{ type: 'user/message', data: { content: [{ type: 'text', text: 'x' }], source: { kind: 'system' } } }]), undefined)
+  assert.equal(parseTitle([{ type: 'session/title', data: { title: 5 } }]), undefined)
+  assert.equal(parseTitle([{ type: 'session/title', data: { title: 'T' } }]), 'T')
+  assert.deepEqual(parseCatalog([{ type: 'subagent/catalog', data: { mode: 'one-shot' } }, { type: 'subagent/catalog', data: 'child-x' }]), [])
+  assert.deepEqual(parseSettlements([{ type: 'user/message', data: { source: { kind: 'subagent-settled' } } }]), [])
+  assert.equal(parseSettlements([{ type: 'user/message', data: 'source' }])[0], undefined)
+})
+
+test('invalid delegation arguments are kept as empty objects', async () => {
+  const { parseSubagentToolCalls } = await import('../lib/catalog.js')
+  const calls = parseSubagentToolCalls([
+    { seq: 1, time: 1, type: 'tool/call', data: { name: 'subagent', arguments: '{bad', callId: 7 } },
+    { seq: 2, time: 2, type: 'tool/call', data: { name: 'subagent', arguments: '[1,2]' } },
+    { seq: 3, time: 3, type: 'tool/call', data: { name: 'subagent' } },
+    { seq: 4, time: 4, type: 'tool/call', data: 'other' },
+  ], /^subagent(?:_|$)/u)
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls[0].args, {})
+  assert.equal(calls[0].rawArguments, '{bad')
+  assert.equal(calls[0].callId, '7')
+  assert.equal(calls[1].callId, '')
+  assert.equal(calls[2].rawArguments, '')
+})
+
+test('matching skips calls after the catalog row and falls back when a live id is unknown', async () => {
+  const { matchCatalogsToCalls } = await import('../lib/catalog.js')
+  const catalogs = [
+    { childId: 'a', name: null, label: null, seq: 2, time: 1_000 },
+    { childId: 'b', name: 'named', label: null, seq: 5, time: 5_000 },
+  ]
+  const calls = [
+    { callId: 'late', args: {}, seq: 9, time: 500 },
+    { callId: 'early', args: {}, seq: 1, time: 990 },
+    { callId: 'named', args: { name: 'named' }, seq: 4, time: 5_000 },
+  ]
+  const matches = matchCatalogsToCalls({ catalogs, calls, liveByChild: new Map([['a', { toolCallId: 'missing' }]]) })
+  assert.equal(matches.get('a').call.callId, 'early', 'live id that matches nothing falls back to the heuristic')
+  assert.equal(matches.get('a').confidence, 'heuristic')
+  assert.equal(matches.get('b').call.callId, 'named')
+  assert.equal(matches.get('b').confidence, 'name')
+  const none = matchCatalogsToCalls({ catalogs: [{ childId: 'z', name: null, label: null, seq: 1, time: 0 }], calls: [] })
+  assert.equal(none.size, 0)
+})

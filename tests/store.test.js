@@ -34,3 +34,35 @@ test('a missing store is empty and append creates the directory', async () => {
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test('non-object JSON lines are corrupt and non-ENOENT read failures propagate', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-'))
+  try {
+    const file = path.join(directory, 'runs.jsonl')
+    await writeFile(file, '[1,2]\nnull\n{"kind":"ok"}\n', 'utf8')
+    const warnings = []
+    const store = new JsonlStore(directory, 'runs.jsonl', { warn: message => warnings.push(message) })
+    assert.deepEqual(await store.readAll(), [{ kind: 'ok' }])
+    assert.match(warnings[0], /skipped 2 corrupt audit record\(s\)/)
+
+    const { mkdir } = await import('node:fs/promises')
+    await mkdir(path.join(directory, 'as-dir'))
+    const dirStore = new JsonlStore(directory, 'as-dir', { warn() {} })
+    await assert.rejects(() => dirStore.readAll(), error => error.code !== 'ENOENT')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('append failures are reported through the logger and never break the queue', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-'))
+  const blocker = path.join(directory, 'blocker')
+  await writeFile(blocker, 'not a directory')
+  const warnings = []
+  const store = new JsonlStore(blocker, 'runs.jsonl', { warn: message => warnings.push(message) })
+  await store.append({ kind: 'start' })
+  await rm(directory, { recursive: true, force: true })
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /failed to append audit record/)
+  assert.equal(typeof store.queue.then, 'function')
+})

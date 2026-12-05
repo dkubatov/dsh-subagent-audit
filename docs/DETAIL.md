@@ -31,7 +31,21 @@ The model-facing tool `subagent_audit` has three actions:
 
 `read` accepts `child_id` or `name`. `export` accepts an optional `out_dir`
 relative to the working directory; absolute paths and paths escaping the
-working directory are rejected.
+working directory are rejected, and an existing directory is written into only
+when it already holds an audit bundle.
+
+## Scope and safety
+
+- Only sessions whose recorded working directory is the calling session's
+  directory or a subfolder of it can be audited. A `session_id` from another
+  workspace is refused; a child listed by the parent but recorded elsewhere is
+  shown without any content (`trace.reason: "unauthorized"`), and its live
+  records are not used. A caller without a recorded working directory cannot
+  audit anything.
+- Session-store failures reach the model as safe codes only; the full error
+  goes to the operator log.
+- The live store is created with `0600` permissions inside a `0700` directory.
+- Every export bundle contains a `.gitignore` that ignores the whole bundle.
 
 ## Export bundle
 
@@ -58,5 +72,6 @@ subagents/<childId>.chat.md     # native only
 
 - External providers expose no internal trace; this is shown explicitly and is
   the target of a later deep-instrumentation phase.
-- The export writes only inside the session working directory.
+- The export writes only inside the session working directory and never
+  replaces a directory that is not a previous audit export.
 - Phase 1 has no Client UI and adds no new session event types.

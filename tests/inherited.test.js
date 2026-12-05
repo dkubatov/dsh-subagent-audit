@@ -101,7 +101,7 @@ test('fork children use their own suffix, not the inherited prefix', async () =>
     store: { readAll: async () => [] },
     logger: { warn() {} },
   })
-  const root = await indexer.buildTree(rootId)
+  const root = await indexer.buildTree(rootId, { callerCwd: '/work' })
   const run = root.children[0]
 
   assert.equal(run.input.prompt, 'Fork task')

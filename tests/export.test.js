@@ -1,11 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { resolveConfig } from '../lib/config.js'
 import { createIndexer } from '../lib/indexer.js'
-import { exportAudit, resolveExportDir } from '../lib/export.js'
+import { assertExportTarget, exportAudit, resolveExportDir } from '../lib/export.js'
 import {
   externalChildId,
   nativeChildId,
@@ -21,7 +21,7 @@ async function treeFor(directory) {
     store: { readAll: async () => [] },
     logger: { warn() {} },
   })
-  return { tree: await indexer.buildTree(rootId), config }
+  return { tree: await indexer.buildTree(rootId, { callerCwd: '/work' }), config }
 }
 
 test('exports raw, enriched, chat, and per-child files', async () => {
@@ -114,5 +114,91 @@ test('rejects a symlinked export parent that escapes the workspace', async () =>
   } finally {
     await rm(directory, { recursive: true, force: true })
     await rm(outside, { recursive: true, force: true })
+  }
+})
+
+test('the default export directory is timestamped and absolute paths inside cwd are allowed', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-export-'))
+  try {
+    const config = resolveConfig({ dataDir: directory })
+    assert.equal(await resolveExportDir(directory, undefined, config, Date.UTC(2026, 0, 2, 3, 4, 5)), path.join(directory, 'subagent-audit-export-20260102-030405'))
+    await assert.rejects(() => resolveExportDir(directory, '', config, 0), /must be a subdirectory/, 'an empty out_dir is the root and is refused')
+    assert.equal(await resolveExportDir(directory, path.join(directory, 'abs-inside'), config), path.join(directory, 'abs-inside'))
+    assert.equal(await resolveExportDir(directory, 'a/b/c', config), path.join(directory, 'a', 'b', 'c'), 'missing ancestors are fine')
+    await assert.rejects(() => resolveExportDir(directory, `${directory}-sibling/x`, config), /must stay inside/)
+    await assert.rejects(() => resolveExportDir(directory, '..', config), /must stay inside/)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('enrichment tolerates malformed events and serializeRun omits missing children', async () => {
+  const { enrichParentEvents, serializeRun } = await import('../lib/export.js')
+  const run = {
+    id: 'c1', parentId: 'p', runId: 'r', name: 'n', label: 'l', mode: 'one-shot', local: true, provider: 'spawn', providerSource: 'live',
+    status: 'completed', createdAt: 1, startedAt: 2, endedAt: 3, toolCall: { callId: 'call-1' }, input: { prompt: 'P' },
+    output: { stopReason: 'completed' }, trace: { available: true, reason: null }, children: 'nope',
+  }
+  const events = [
+    { type: 'tool/call', data: { callId: 'call-1' } },
+    { type: 'tool/call', data: {} },
+    { type: 'subagent/catalog', data: { childId: 'c1' } },
+    { type: 'subagent/catalog', data: {} },
+    { type: 'user/message', data: { source: { kind: 'subagent-settled', senderSessionId: 'c1' } } },
+    { type: 'user/message', data: { source: { kind: 'subagent-settled' } } },
+    { type: 'other' },
+    null,
+  ]
+  const enriched = enrichParentEvents(events, [run])
+  assert.equal(enriched[0].audit.kind, 'tool-call')
+  assert.equal(enriched[0].audit.runId, 'r')
+  assert.equal(enriched[1].audit, undefined)
+  assert.equal(enriched[2].audit.kind, 'catalog')
+  assert.equal(enriched[3].audit, undefined)
+  assert.equal(enriched[4].audit.kind, 'settlement')
+  assert.equal(enriched[4].audit.stopReason, 'completed')
+  assert.equal(enriched[5].audit, undefined)
+  assert.equal(enriched[6], events[6])
+  assert.equal(enriched[7], null)
+
+  const serialized = serializeRun({ ...run, trace: { available: false, reason: 'unauthorized' } })
+  assert.deepEqual(serialized.children, [])
+  assert.equal(serialized.trace.chatPath, null)
+  assert.equal(serialized.trace.rawPath, null)
+  assert.equal(serialized.trace.inheritedEventCount, 0)
+  assert.equal(serialized.trace.ownEventCount, null)
+})
+
+test('export counts fall back to the runs when the root carries none', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-export-'))
+  try {
+    const { tree, config } = await treeFor(directory)
+    const result = await exportAudit({ root: { ...tree, counts: undefined, title: undefined, cwd: undefined, header: { cwd: '/from-header' } }, cwd: directory, outDir: 'out', config })
+    const manifest = JSON.parse(await readFile(path.join(result.directory, 'manifest.json'), 'utf8'))
+    assert.deepEqual(manifest.counts, { runs: 2, native: 1, external: 1, untraced: 0 })
+    assert.equal(manifest.root.cwd, '/from-header')
+    assert.equal(manifest.root.title, null)
+    assert.match(manifest.generatedAt, /^\d{4}-\d{2}-\d{2}T/)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('assertExportTarget accepts missing or empty directories and a previous bundle only', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-export-'))
+  try {
+    await assertExportTarget(path.join(directory, 'missing'))
+    await mkdir(path.join(directory, 'empty'))
+    await assertExportTarget(path.join(directory, 'empty'))
+    await writeFile(path.join(directory, 'blocker.json'), '{}')
+    await mkdir(path.join(directory, 'bundle'))
+    await writeFile(path.join(directory, 'bundle', 'manifest.json'), JSON.stringify({ format: 'dsh-subagent-audit/v1' }))
+    await assertExportTarget(path.join(directory, 'bundle'))
+    await writeFile(path.join(directory, 'bundle', 'manifest.json'), JSON.stringify({ format: 'something-else/v9' }))
+    await assert.rejects(() => assertExportTarget(path.join(directory, 'bundle')), /already exists and is not an audit export/)
+    // A path whose parent is a file fails with the filesystem error, not ENOENT.
+    await assert.rejects(() => assertExportTarget(path.join(directory, 'blocker.json', 'inner')), error => error.code !== 'ENOENT')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
   }
 })

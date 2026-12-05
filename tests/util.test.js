@@ -1,0 +1,97 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  asFiniteNumber,
+  asString,
+  contentArray,
+  errorMessage,
+  fence,
+  formatTime,
+  hasToolCallContent,
+  isObject,
+  isSubagentToolName,
+  oneLine,
+  quote,
+  reasoningFromContent,
+  safeFilePart,
+  safeJsonParse,
+  textFromContent,
+  truncate,
+} from '../lib/util.js'
+
+test('type guards accept only the documented shapes', () => {
+  assert.equal(isObject({}), true)
+  assert.equal(isObject([]), false)
+  assert.equal(isObject(null), false)
+  assert.equal(isObject('x'), false)
+  assert.equal(asString('ok'), 'ok')
+  assert.equal(asString(''), undefined)
+  assert.equal(asString(1), undefined)
+  assert.equal(asFiniteNumber(1.5), 1.5)
+  assert.equal(asFiniteNumber(Number.NaN), undefined)
+  assert.equal(asFiniteNumber('1'), undefined)
+  assert.equal(safeJsonParse('{"a":1}').a, 1)
+  assert.equal(safeJsonParse('{bad'), undefined)
+})
+
+test('content helpers filter non-object blocks and join text', () => {
+  const content = [
+    { type: 'text', text: 'one' },
+    null,
+    'nope',
+    { type: 'text', text: '' },
+    { type: 'reasoning', text: 'think' },
+    { type: 'tool-call', id: 'c1', name: 'bash' },
+    { type: 'text', text: 'two' },
+  ]
+  assert.equal(contentArray(content).length, 5)
+  assert.equal(textFromContent(content), 'one\n\ntwo')
+  assert.equal(reasoningFromContent(content), 'think')
+  assert.equal(hasToolCallContent(content), true)
+  assert.equal(hasToolCallContent([{ type: 'text', text: 'x' }]), false)
+  assert.equal(textFromContent('not an array'), '')
+  assert.equal(textFromContent([{ type: 'text', text: 5 }]), '')
+})
+
+test('truncate reports the cut and rejects invalid limits', () => {
+  assert.deepEqual(truncate('abcdef', 3), { text: 'abc', truncated: true })
+  assert.deepEqual(truncate('abc', 3), { text: 'abc', truncated: false })
+  assert.deepEqual(truncate(42, 3), { text: '', truncated: false })
+  assert.deepEqual(truncate('abc', 0), { text: 'abc', truncated: false })
+  assert.deepEqual(truncate('abc', Number.NaN), { text: 'abc', truncated: false })
+})
+
+test('fence uses enough backticks for its content', () => {
+  assert.equal(fence('x', 'json'), '```json\nx\n```')
+  assert.equal(fence('a ``` b'), '````\na ``` b\n````')
+  assert.equal(fence(null), '```\n\n```')
+})
+
+test('quote prefixes every line and oneLine collapses whitespace', () => {
+  assert.equal(quote('a\nb'), '> a\n> b')
+  assert.equal(quote(''), '>')
+  assert.equal(quote(undefined), '>')
+  assert.equal(oneLine('  a \n b  ', 10), 'a b')
+  assert.equal(oneLine('abcdef', 3), 'abc')
+  assert.equal(oneLine(7), '')
+})
+
+test('formatTime, errorMessage, safeFilePart and isSubagentToolName', () => {
+  assert.equal(formatTime(0), '1970-01-01T00:00:00.000Z')
+  assert.equal(formatTime('x'), 'unknown')
+  assert.equal(errorMessage(new Error('boom')), 'boom')
+  assert.equal(errorMessage('plain'), 'plain')
+  assert.equal(safeFilePart('child-1.2_3'), 'child-1.2_3')
+  assert.equal(safeFilePart('../..'), '.._..')
+  assert.equal(safeFilePart('a/b'), 'a_b')
+  assert.equal(safeFilePart(''), '_')
+  assert.equal(safeFilePart('..'), '_')
+  assert.equal(safeFilePart('.'), '_')
+  assert.equal(safeFilePart(undefined), '_')
+  const pattern = /^subagent(?:_|$)/u
+  assert.equal(isSubagentToolName('subagent', pattern), true)
+  assert.equal(isSubagentToolName('subagent_codex', pattern), true)
+  assert.equal(isSubagentToolName('bash', pattern), false)
+  assert.equal(isSubagentToolName('', pattern), false)
+  assert.equal(isSubagentToolName(undefined, pattern), false)
+})
