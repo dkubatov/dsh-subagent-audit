@@ -43,10 +43,10 @@ test('R14/R18: two activations keep separate input, output, settlement and enric
     settlement(5, 'error', 'OUTPUT-TWO', 1_400),
   ]
   const live = [
-    { v: 1, kind: 'start', at: 1_100, runId: 'run-1', childId, parentSessionId: rootId, provider: 'codex', local: false, input: { toolName: 'subagent_codex', toolCallId: 'call-1', args: { prompt: 'PROMPT-ONE' } } },
-    { v: 1, kind: 'end', at: 1_150, runId: 'run-1', childId, parentSessionId: rootId, provider: 'codex', local: false, stopReason: 'completed', output: [] },
-    { v: 1, kind: 'start', at: 1_300, runId: 'run-2', childId, parentSessionId: rootId, provider: 'codex', local: false, input: { toolName: 'subagent_codex', toolCallId: 'call-2', args: { prompt: 'PROMPT-TWO' } } },
-    { v: 1, kind: 'end', at: 1_350, runId: 'run-2', childId, parentSessionId: rootId, provider: 'codex', local: false, stopReason: 'error', output: [] },
+    { v: 1, kind: 'start', at: 1_100, runId: 'run-1', childId, parentSessionId: rootId, provider: 'codex', local: false, input: { toolName: 'subagent_codex', toolCallId: 'call-1', correlation: 'exact', args: { prompt: 'PROMPT-ONE', model: 'model-one' } } },
+    { v: 1, kind: 'end', at: 1_150, runId: 'run-1', childId, parentSessionId: rootId, provider: 'codex', local: false, stopReason: 'completed', output: [{ type: 'text', text: 'OUTPUT-ONE' }] },
+    { v: 1, kind: 'start', at: 1_300, runId: 'run-2', childId, parentSessionId: rootId, provider: 'codex', local: false, input: { toolName: 'subagent_codex', toolCallId: 'call-2', correlation: 'exact', args: { prompt: 'PROMPT-TWO', model: 'model-two' } } },
+    { v: 1, kind: 'end', at: 1_350, runId: 'run-2', childId, parentSessionId: rootId, provider: 'codex', local: false, stopReason: 'error', output: [{ type: 'text', text: 'OUTPUT-TWO' }] },
   ]
   const sessionQuery = {
     async readSession(id) {
@@ -80,9 +80,9 @@ test('R14/R18: two activations keep separate input, output, settlement and enric
   assert.equal(call1.audit.runId, 'run-1')
   assert.equal(call2.audit.runId, 'run-2')
   const settlements = enriched.filter(event => event.data?.source?.kind === 'subagent-settled')
-  assert.equal(settlements[0].audit.runId, 'run-1')
+  assert.equal(settlements[0].audit.runId, null, 'settlement does not identify a run')
   assert.equal(settlements[0].audit.stopReason, 'completed')
-  assert.equal(settlements[1].audit.runId, 'run-2')
+  assert.equal(settlements[1].audit.runId, null, 'time is not proof of run identity')
   assert.equal(settlements[1].audit.stopReason, 'error')
 
   const markdown = renderParentMarkdown(tree, [node], { maxBlock: 0 })
@@ -92,6 +92,11 @@ test('R14/R18: two activations keep separate input, output, settlement and enric
   assert.match(markdown, /OUTPUT-TWO/)
   assert.match(markdown, /activation 1\/2/)
   assert.match(markdown, /activation 2\/2/)
+  const firstSection = markdown.split('### Subagent')[1]
+  const secondSection = markdown.split('### Subagent')[2]
+  assert.match(firstSection, /model-one \(requested\)/)
+  assert.doesNotMatch(firstSection, /model-two/)
+  assert.match(secondSection, /model-two \(requested\)/)
 
   const serialized = serializeRun(node)
   assert.equal(serialized.runs.length, 2)
@@ -135,7 +140,7 @@ test('R14: a new run does not inherit the previous prompt or settlement', async 
 
   const enriched = enrichParentEvents(rootEvents, [node])
   const settlementEvent = enriched.find(event => event.data?.source?.kind === 'subagent-settled')
-  assert.equal(settlementEvent.audit.runId, 'run-1')
+  assert.equal(settlementEvent.audit.runId, null, 'settlement is not correlated by time')
   const markdown = renderParentMarkdown(tree, [node], { maxBlock: 0 })
   assert.match(markdown, /OLD_PROMPT/)
   assert.match(markdown, /OLD_OUTPUT/)

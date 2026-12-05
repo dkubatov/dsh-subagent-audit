@@ -23,8 +23,11 @@ records add exact tool-call correlation when present.
 Correlation uses an `AsyncLocalStorage` frame around `tools/execute`, so
 overlapping asynchronous delegations keep their own input. A start without a
 reliable frame records `input: null`; the plugin does not guess. Records are
-joined by `runId`, so a second activation of a continuable child keeps its own
-input/output history and never reuses the first run's result.
+joined by `runId` only when identity and locality are consistent. Conflicting,
+duplicate, missing, or mixed local/external lifecycle evidence blocks the child
+history rather than exposing ambiguous records. Each activation retains only its
+own verified input/output; a single live run does not prove that earlier durable
+calls belong to it.
 
 ## Tool
 
@@ -69,9 +72,14 @@ bundle, is refused without changes.
   bytes, depth) and observe the caller cancellation signal. Truncation is
   reported in root `limits` and rendered output; the plugin never presents
   incomplete data as a complete pass.
-- A refused live-store write records a durable `.degraded` marker. Later reads
-  report `degraded`/`truncated` even after a restart; the marker is not a
-  substitute for operator rotation.
+- A refused live-store write attempts a durable `.degraded` marker only in a
+  verified safe store directory. If this fails, the current process reports
+  in-memory degradation and logs the failure, but cannot preserve that warning
+  across restart. The marker is not a substitute for operator rotation. Store
+  paths with symlinked ancestors are refused, including intentionally linked
+  profile paths.
+- Corrupt or skipped store records and omitted live-only descendants at the
+  depth limit mark the audit incomplete in summaries and manifest.
 - Fork children are parsed from their own event suffix only
   (`inheritedEventCount`); inherited catalog rows do not create children.
 - The traversal is cycle-safe and duplicate-safe.
@@ -93,8 +101,9 @@ subagents/<childId>.chat.md     # native only
   rows, and settlement notices, linking them to a child run.
 - `parent.chat.md` is a readable chat log with each subagent delegation expanded
   inline. For continuable children each activation is rendered separately with
-  its own prompt/output/status; a settlement is attributed only to the run it
-  follows. Native traces link to `subagents/<childId>.chat.md` and
+  its own prompt/output/status. Settlement notices lack a run identifier, so
+  they remain uncorrelated (`runId: null`) rather than being assigned by time
+  or stop reason. Native traces link to `subagents/<childId>.chat.md` and
   `.raw.jsonl`. Content is not silently shortened: only `read` applies an
   overall `max_chars` cap and marks the cut.
 - `subagents.jsonl` is one machine-readable record per child with input,
@@ -109,8 +118,10 @@ subagents/<childId>.chat.md     # native only
   directory, and never replaces an existing directory.
 - Raw logs are not redacted. Treat exported Markdown/JSONL as sensitive and do
   not publish them.
-- Export uses fresh-directory and exclusive-file creation, but path operations
-  are still subject to a theoretical TOCTOU window if an attacker can swap a
-  parent directory concurrently. This residual risk is documented for Human
-  Review; it is not silently accepted.
+- Export uses exclusive creation and checks directory/file identity, but these
+  are not atomic with path operations. A reproduced parent-swap scenario is now
+  detected before sensitive writes and may leave an empty directory outside;
+  other TOCTOU races remain possible. Disable or restrict export when workspace
+  parents can be modified concurrently by an untrusted party. This residual
+  risk is for Human Review and is not silently accepted.
 - Phase 1 has no Client UI and adds no new session event types.

@@ -12,8 +12,11 @@ test('reads well-formed records and skips corrupt lines', async () => {
     await writeFile(file, '{"kind":"a"}\nnot json\n\n{"kind":"b"}\n', 'utf8')
     const warnings = []
     const store = new JsonlStore(directory, 'runs.jsonl', { warn: message => warnings.push(message) })
-    const records = await store.readAll()
-    assert.deepEqual(records, [{ kind: 'a' }, { kind: 'b' }])
+    const result = await store.read()
+    assert.deepEqual(result.records, [{ kind: 'a' }, { kind: 'b' }])
+    assert.equal(result.corrupt, 1)
+    assert.equal(result.truncated, true)
+    assert.deepEqual(result.reasons, ['corrupt'])
     assert.equal(warnings.length, 1)
     assert.match(warnings[0], /skipped 1 corrupt audit record/)
   } finally {
@@ -28,8 +31,11 @@ test('a missing store is empty and append creates the directory', async () => {
     const store = new JsonlStore(nested, 'runs.jsonl', { warn() {} })
     assert.deepEqual(await store.readAll(), [])
     await store.append({ kind: 'start' })
-    const records = await store.readAll()
-    assert.deepEqual(records, [{ kind: 'start' }])
+    const result = await store.read()
+    assert.deepEqual(result.records, [{ kind: 'start' }])
+    assert.equal(result.corrupt, 0)
+    assert.equal(result.truncated, false)
+    assert.deepEqual(result.reasons, [])
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
@@ -138,6 +144,10 @@ test('R19: a refused write leaves a durable degraded marker across store instanc
     await store.append({ text: 'x'.repeat(100) })
     const marker = JSON.parse(await readFile(path.join(directory, 'runs.jsonl.degraded'), 'utf8'))
     assert.equal(marker.reason, 'record-too-large')
+    if (process.platform !== 'win32') {
+      const { stat } = await import('node:fs/promises')
+      assert.equal((await stat(path.join(directory, 'runs.jsonl.degraded'))).mode & 0o777, 0o600)
+    }
     const second = new JsonlStore(directory, 'runs.jsonl', { warn() {} })
     const read = await second.read()
     assert.equal(read.degraded.reason, 'record-too-large')
@@ -145,6 +155,33 @@ test('R19: a refused write leaves a durable degraded marker across store instanc
     assert.ok(read.reasons.includes('degraded'))
   } finally {
     await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('R24: untrusted marker links are not followed or modified', async () => {
+  if (process.platform === 'win32') return
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-'))
+  const outside = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-outside-'))
+  try {
+    const { symlink, link, unlink, chmod, stat } = await import('node:fs/promises')
+    const target = path.join(outside, 'marker')
+    const marker = path.join(directory, 'runs.jsonl.degraded')
+    await writeFile(target, 'unchanged')
+    await chmod(target, 0o644)
+    for (const createLink of [symlink, link]) {
+      await createLink(target, marker)
+      const warnings = []
+      const store = new JsonlStore(directory, 'runs.jsonl', { warn: message => warnings.push(message) }, { maxRecordBytes: 1 })
+      await store.append({ value: true })
+      assert.equal(store.degraded.reason, 'record-too-large')
+      assert.ok(warnings.some(message => /cannot persist degraded-store marker/.test(message)))
+      assert.equal(await readFile(target, 'utf8'), 'unchanged')
+      assert.equal((await stat(target)).mode & 0o777, 0o644)
+      await unlink(marker)
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+    await rm(outside, { recursive: true, force: true })
   }
 })
 
@@ -168,7 +205,8 @@ test('R20: a symlinked store file or directory is refused', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-'))
   const outside = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-outside-'))
   try {
-    const { symlink } = await import('node:fs/promises')
+    const { symlink, chmod, stat } = await import('node:fs/promises')
+    await chmod(outside, 0o755)
     await symlink(path.join(outside, 'missing.jsonl'), path.join(directory, 'runs.jsonl'))
     const warnings = []
     const store = new JsonlStore(directory, 'runs.jsonl', { warn: message => warnings.push(message) })
@@ -176,12 +214,23 @@ test('R20: a symlinked store file or directory is refused', async () => {
     const marker = await import('node:fs/promises').then(fs => fs.lstat(path.join(directory, 'runs.jsonl.degraded'))).catch(() => null)
     assert.ok(marker !== null, 'refusal is durably marked')
     assert.ok(warnings.some(message => /not a regular file/.test(message)))
+    await assert.rejects(() => stat(path.join(outside, 'missing.jsonl')), { code: 'ENOENT' })
+    await assert.rejects(() => stat(path.join(outside, 'runs.jsonl.degraded')), { code: 'ENOENT' })
 
     const dirLink = path.join(directory, 'linked-state')
     await symlink(outside, dirLink)
-    const linked = new JsonlStore(dirLink, 'runs.jsonl', { warn() {} })
+    const linkedWarnings = []
+    const linked = new JsonlStore(dirLink, 'runs.jsonl', { warn: message => linkedWarnings.push(message) })
     await linked.append({ secret: 'must-not-write' })
-    await assert.rejects(() => import('node:fs/promises').then(fs => fs.stat(path.join(outside, 'runs.jsonl'))), /ENOENT/)
+    assert.equal(linked.degraded.reason, 'write-failed')
+    assert.ok(linkedWarnings.some(message => /cannot persist degraded-store marker/.test(message)))
+    await assert.rejects(() => stat(path.join(outside, 'runs.jsonl')), { code: 'ENOENT' })
+    await assert.rejects(() => stat(path.join(outside, 'runs.jsonl.degraded')), { code: 'ENOENT' })
+    assert.equal((await stat(outside)).mode & 0o777, 0o755)
+
+    const nested = new JsonlStore(path.join(dirLink, 'new'), 'runs.jsonl', { warn() {} })
+    await nested.append({ value: true })
+    await assert.rejects(() => stat(path.join(outside, 'new')), { code: 'ENOENT' })
   } finally {
     await rm(directory, { recursive: true, force: true })
     await rm(outside, { recursive: true, force: true })

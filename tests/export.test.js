@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -84,6 +85,75 @@ test('exports raw, enriched, chat and per-child files', async () => {
 
     const files = await readdir(result.directory, { recursive: true })
     assert.ok(files.includes(path.join('subagents', 'child-native.raw.jsonl')))
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('R25: a replacement root at the same path is detected and preserved', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'audit-identity-'))
+  try {
+    const { tree, config } = await treeFor(directory)
+    const target = path.join(directory, 'out')
+    const old = path.join(directory, 'original')
+    let replaced = false
+    const signal = { throwIfAborted() {
+      if (!replaced && existsSync(path.join(target, '.gitignore'))) {
+        renameSync(target, old)
+        mkdirSync(target)
+        writeFileSync(path.join(target, '.gitignore'), 'foreign')
+        replaced = true
+      }
+    } }
+    await assert.rejects(() => exportAudit({ root: tree, cwd: directory, outDir: 'out', config, signal }), /changed during the export/)
+    assert.equal(replaced, true)
+    assert.equal(await readFile(path.join(target, '.gitignore'), 'utf8'), 'foreign')
+    assert.equal(await readFile(path.join(old, '.gitignore'), 'utf8'), '*\n')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('R25: cleanup preserves a substituted file and removes owned siblings', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'audit-identity-'))
+  try {
+    const { tree, config } = await treeFor(directory)
+    const target = path.join(directory, 'out')
+    const signal = { throwIfAborted() {
+      const file = path.join(target, 'parent.raw.jsonl')
+      if (existsSync(file)) {
+        renameSync(file, path.join(directory, 'original-raw'))
+        writeFileSync(file, 'foreign')
+        throw new Error('synthetic interruption')
+      }
+    } }
+    await assert.rejects(() => exportAudit({ root: tree, cwd: directory, outDir: 'out', config, signal }), /synthetic interruption/)
+    assert.equal(await readFile(path.join(target, 'parent.raw.jsonl'), 'utf8'), 'foreign')
+    assert.deepEqual(await readdir(target), ['parent.raw.jsonl'])
+    assert.ok((await readFile(path.join(directory, 'original-raw'), 'utf8')).length > 0)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('R25: a substituted subagents directory is not written or cleaned', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'audit-identity-'))
+  try {
+    const { tree, config } = await treeFor(directory)
+    const target = path.join(directory, 'out', 'subagents')
+    let replaced = false
+    const signal = { throwIfAborted() {
+      if (!replaced && existsSync(target)) {
+        renameSync(target, path.join(directory, 'original-subagents'))
+        mkdirSync(target)
+        writeFileSync(path.join(target, 'foreign'), 'untouched')
+        replaced = true
+      }
+    } }
+    await assert.rejects(() => exportAudit({ root: tree, cwd: directory, outDir: 'out', config, signal }), /changed during the export/)
+    assert.equal(replaced, true)
+    assert.deepEqual(await readdir(target), ['foreign'])
+    assert.equal(await readFile(path.join(target, 'foreign'), 'utf8'), 'untouched')
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
@@ -206,7 +276,7 @@ test('enrichment tolerates malformed events and serializeRun includes run histor
     provider: 'spawn', providerSource: 'live', status: 'running', createdAt: 1, startedAt: 2, endedAt: null,
     toolCall: { callId: 'call-1' }, input: { prompt: 'P' }, output: { stopReason: null },
     trace: { available: false, reason: 'unauthorized' },
-    runs: [{ runId: 'r1' }, { runId: 'r2' }],
+    runs: [{ runId: 'r1' }, { runId: 'r2', input: { toolCallId: 'call-1', correlation: 'exact' } }],
     children: 'nope',
   }
   const events = [

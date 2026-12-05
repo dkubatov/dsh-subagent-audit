@@ -72,7 +72,7 @@ test('live records add exact tool-call correlation and terminal output', async (
       parentSessionId: rootId,
       provider: 'codex',
       local: false,
-      input: { toolName: 'subagent_codex', toolCallId: 'call-external', args: { prompt: 'Review Y' } },
+      input: { toolName: 'subagent_codex', toolCallId: 'call-external', correlation: 'exact', args: { prompt: 'Review Y' } },
     },
     {
       v: 1,
@@ -243,7 +243,7 @@ test('provider, route and label sources follow the documented precedence', async
   ] })
   map.set('c3', { header: { id: 'c3', version: 1, createdAt: 6, cwd: work }, events: [] })
   const live = [
-    { v: 1, kind: 'start', at: 10, runId: 'run-3', childId: 'c3', parentSessionId: rootId, provider: 'live-provider', local: true, input: { toolCallId: 'c3' } },
+    { v: 1, kind: 'start', at: 10, runId: 'run-3', childId: 'c3', parentSessionId: rootId, provider: 'live-provider', local: true, input: { toolCallId: 'c3', correlation: 'exact' } },
     { v: 1, kind: 'end', at: 20, runId: 'run-3', childId: 'c3', parentSessionId: rootId, provider: 'live-provider', local: true, stopReason: 'completed', output: [{ type: 'text', text: 'Live answer' }] },
   ]
   const tree = await build({ sessionQuery: { async readSession(id) { const e = map.get(id); if (!e) throw new Error('x'); return { session: e.header, events: e.events } } }, live })
@@ -481,7 +481,7 @@ test('R9: a truncated live store is visible in root limits and rendering', async
   const tree = await indexer.buildTree(rootId, { callerCwd: work })
   assert.equal(tree.limits.liveStoreTruncated, true)
   const { renderTree } = await import('../lib/render.js')
-  assert.match(renderTree(tree), /Live-store read was truncated by the configured limit/)
+  assert.match(renderTree(tree), /Live store is incomplete \(bytes\)/)
 })
 
 test('R9: cancellation after a session read is observed before traversal continues', async () => {
