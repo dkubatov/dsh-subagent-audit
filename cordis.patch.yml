@@ -1,0 +1,4 @@
+- insert:
+    - id: subagent-audit
+      name: dsh-subagent-audit
+      config: {}

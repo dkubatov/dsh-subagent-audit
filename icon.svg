@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Subagent audit">
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#0f172a"/>
+  <path d="M18 20h12M18 20v14M40 24h8M48 24v10" stroke="#7dd3fc" stroke-width="3" stroke-linecap="round" fill="none"/>
+  <circle cx="18" cy="20" r="5" fill="#e2e8f0"/>
+  <circle cx="18" cy="38" r="5" fill="#e2e8f0"/>
+  <circle cx="48" cy="20" r="5" fill="#e2e8f0"/>
+  <circle cx="44" cy="42" r="9" fill="none" stroke="#fbbf24" stroke-width="4"/>
+  <path d="M50.5 48.5 57 55" stroke="#fbbf24" stroke-width="4" stroke-linecap="round"/>
+</svg>

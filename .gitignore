@@ -1,4 +1,5 @@
 node_modules/
 .artifacts/
 .dsh-subagent-audit/
+subagent-audit-export-*/
 *.log
