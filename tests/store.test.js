@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { JsonlStore } from '../lib/store.js'
@@ -195,6 +195,83 @@ test('R20: an insecure store directory is tightened before the record is written
     await store.append({ ok: true })
     assert.equal(((await stat(directory)).mode & 0o077), 0)
     assert.deepEqual(await store.readAll(), [{ ok: true }])
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('R27: real hardlinked store is refused without modifying its other name', async t => {
+  if (process.platform === 'win32') return t.skip('POSIX mode assertions are not Windows ACL checks')
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-r27-'))
+  try {
+    const control = path.join(directory, 'control')
+    const storePath = path.join(directory, 'runs.jsonl')
+    const contents = '{"control":true}\n'
+    await writeFile(control, contents)
+    await chmod(control, 0o644)
+    await link(control, storePath)
+    assert.equal((await stat(control)).nlink, 2, 'exercise a real hardlink')
+    const before = await stat(control)
+    const warnings = []
+    const store = new JsonlStore(directory, 'runs.jsonl', { warn: message => warnings.push(message) })
+    await store.append({ secret: 'must-not-write' })
+    assert.equal(await readFile(control, 'utf8'), contents)
+    assert.equal((await stat(control)).mode & 0o7777, before.mode & 0o7777)
+    assert.equal(store.degraded?.reason, 'write-failed')
+    assert.ok(warnings.some(message => /failed to append audit record/.test(message)))
+    const marker = JSON.parse(await readFile(path.join(directory, 'runs.jsonl.degraded'), 'utf8'))
+    assert.equal(marker.reason, 'write-failed')
+    const another = new JsonlStore(directory, 'runs.jsonl', { warn() {} })
+    assert.equal((await another.readDegraded())?.reason, 'write-failed')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('R27: new and existing private single-link stores accept appends', async t => {
+  if (process.platform === 'win32') return t.skip('POSIX mode assertions are not Windows ACL checks')
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-r27-'))
+  try {
+    const file = path.join(directory, 'runs.jsonl')
+    const warnings = []
+    const first = new JsonlStore(directory, 'runs.jsonl', { warn: message => warnings.push(message) })
+    await first.append({ first: true })
+    assert.equal((await stat(file)).nlink, 1)
+    assert.equal((await stat(file)).mode & 0o777, 0o600)
+    const second = new JsonlStore(directory, 'runs.jsonl', { warn: message => warnings.push(message) })
+    await second.append({ second: true })
+    const result = await second.read()
+    assert.deepEqual(result.records, [{ first: true }, { second: true }])
+    assert.equal(result.degraded, null)
+    assert.equal(result.truncated, false)
+    assert.deepEqual(result.reasons, [])
+    assert.deepEqual(warnings, [])
+    assert.equal((await stat(file)).mode & 0o777, 0o600)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('R27: an unwritable existing store is refused without pathname chmod', async t => {
+  if (process.platform === 'win32') return t.skip('POSIX mode assertions are not Windows ACL checks')
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-r27-'))
+  try {
+    const file = path.join(directory, 'runs.jsonl')
+    await writeFile(file, '{"existing":true}\n')
+    await chmod(file, 0o400)
+    const { open } = await import('node:fs/promises')
+    try {
+      const handle = await open(file, 'a')
+      await handle.close()
+      return t.skip('current privileges can write a 0400 file')
+    } catch (error) {
+      if (error.code !== 'EACCES') throw error
+    }
+    const store = new JsonlStore(directory, 'runs.jsonl', { warn() {} })
+    await store.append({ mustNotWrite: true })
+    assert.equal(store.degraded.reason, 'write-failed')
+    assert.equal((await stat(file)).mode & 0o777, 0o400)
+    assert.equal(await readFile(file, 'utf8'), '{"existing":true}\n')
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

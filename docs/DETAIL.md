@@ -60,11 +60,17 @@ bundle, is refused without changes.
   local/external mode conflict fails closed.
 - Session-store failures reach the model as safe codes only; the full error
   goes to the operator log.
-- The live store and export check permissions before writing sensitive data:
-  existing directories/files must be tightened successfully or the write is
-  refused; symlinks are refused and writes use `O_NOFOLLOW`. Export
-  directories/files use `0700`/`0600` on POSIX. Windows ACLs are not equivalent
-  to POSIX modes and were not verified.
+- The live store and export check permissions before writing sensitive data.
+  The main store file must be regular and have one link; on POSIX it must be
+  owned by the effective user. An opened file is checked against its expected
+  identity, and permissions and append use the same descriptor; new files use
+  exclusive creation. Existing directories/files must be tightened successfully
+  or the write is refused. Symlinks are refused and writes use `O_NOFOLLOW`
+  where supported. Export directories/files use `0700`/`0600` on POSIX.
+  An existing POSIX store file that the effective user cannot open for writing
+  (for example mode `0400`) is refused rather than chmodded by pathname; an
+  operator must repair its permissions. Windows ACLs are not equivalent to
+  POSIX modes and were not verified.
 - Every export bundle contains a `.gitignore` that ignores the whole bundle;
   this is an additional barrier, not access control.
 - Store reads/writes and the tree walk are bounded by documented limits
