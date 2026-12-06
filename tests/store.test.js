@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chmod, link, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdtemp, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { JsonlStore } from '../lib/store.js'
@@ -158,6 +158,58 @@ test('R19: a refused write leaves a durable degraded marker across store instanc
   }
 })
 
+test('degraded marker reads are bounded and require the generated schema', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-'))
+  try {
+    const marker = path.join(directory, 'runs.jsonl.degraded')
+    const store = new JsonlStore(directory, 'runs.jsonl', { warn() {} })
+
+    await writeFile(marker, 'x'.repeat(4097), { mode: 0o600 })
+    assert.deepEqual(await store.readDegraded(), { reason: 'marker-invalid', at: null })
+
+    await writeFile(marker, '', { mode: 0o600 })
+    await truncate(marker, 4097)
+    assert.deepEqual(await store.readDegraded(), { reason: 'marker-invalid', at: null })
+
+    await writeFile(marker, '{"reason":"store-full","at":1,"extra":true}\n', 'utf8')
+    assert.deepEqual(await store.readDegraded(), { reason: 'marker-invalid', at: null })
+
+    await writeFile(marker, '{"reason":"unknown","at":1}\n', 'utf8')
+    assert.deepEqual(await store.readDegraded(), { reason: 'marker-invalid', at: null })
+
+    await writeFile(marker, '{"reason":"store-full","at":1}\n', 'utf8')
+    assert.deepEqual(await store.readDegraded(), { reason: 'store-full', at: 1 })
+
+    if (process.platform !== 'win32') {
+      await chmod(marker, 0o644)
+      assert.deepEqual(await store.readDegraded(), { reason: 'marker-untrusted', at: null })
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('degraded marker cancellation propagates during descriptor handling', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-'))
+  try {
+    await writeFile(path.join(directory, 'runs.jsonl.degraded'), '{"reason":"store-full","at":1}\n', { mode: 0o600 })
+    const store = new JsonlStore(directory, 'runs.jsonl', { warn() {} })
+    const aborted = new Error('aborted')
+    aborted.name = 'AbortError'
+    let checks = 0
+    const signal = {
+      throwIfAborted() {
+        checks += 1
+        if (checks === 3) throw aborted
+      },
+    }
+    await assert.rejects(() => store.readDegraded(signal), error => error.name === 'AbortError')
+    assert.equal(checks, 3)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test('R24: untrusted marker links are not followed or modified', async () => {
   if (process.platform === 'win32') return
   const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-'))
@@ -172,6 +224,7 @@ test('R24: untrusted marker links are not followed or modified', async () => {
       await createLink(target, marker)
       const warnings = []
       const store = new JsonlStore(directory, 'runs.jsonl', { warn: message => warnings.push(message) }, { maxRecordBytes: 1 })
+      assert.deepEqual(await store.readDegraded(), { reason: 'marker-untrusted', at: null })
       await store.append({ value: true })
       assert.equal(store.degraded.reason, 'record-too-large')
       assert.ok(warnings.some(message => /cannot persist degraded-store marker/.test(message)))

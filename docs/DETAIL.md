@@ -100,9 +100,12 @@ bundle, is refused without changes.
 - A refused live-store write attempts a durable `.degraded` marker only in a
   verified safe store directory. If this fails, the current process reports
   in-memory degradation and logs the failure, but cannot preserve that warning
-  across restart. The marker is not a substitute for operator rotation. Store
-  paths with symlinked ancestors are refused, including intentionally linked
-  profile paths.
+  across restart. Marker reads use a fixed 4 KiB budget, observe cancellation,
+  verify the opened private single-link file, and accept only the generated
+  `{reason, at}` schema. Oversized, malformed, linked, or replaced markers make
+  the audit incomplete without being read in full. The marker is not a
+  substitute for operator rotation. Store paths with symlinked ancestors are
+  refused, including intentionally linked profile paths.
 - Corrupt or skipped store records and omitted live-only descendants at the
   depth limit mark the audit incomplete in summaries and manifest.
 - Fork children are parsed from their own event suffix only
