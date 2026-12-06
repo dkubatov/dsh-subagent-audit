@@ -5,8 +5,22 @@ import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { resolveConfig } from '../lib/config.js'
+import { createIndexer } from '../lib/indexer.js'
+import { rootId, sessionQuery } from './helpers/fixtures.js'
+import { work } from './helpers/workspace.js'
 
-test('R25: parent swapped after validation cannot redirect an export', { skip: process.platform === 'win32' }, async () => {
+async function fixtureTree(directory) {
+  const config = resolveConfig({ dataDir: directory })
+  const indexer = createIndexer({
+    getSessionQuery: () => sessionQuery(),
+    config,
+    store: { readAll: async () => [] },
+    logger: { warn() {} },
+  })
+  return { root: await indexer.buildTree(rootId, { callerCwd: work }), config }
+}
+
+test('R25: parent swapped after validation cannot redirect an export', { skip: process.platform !== 'linux' }, async () => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'audit-parent-swap-'))
   const workspace = path.join(base, 'workspace')
   const parent = path.join(workspace, 'parent')
@@ -27,13 +41,16 @@ test('R25: parent swapped after validation cannot redirect an export', { skip: p
 
     // Swap exactly after resolveExportDir's realpath check, at the mkdir call.
     fs.mkdir = async function (directory, ...args) {
-      if (directory === target && !swapped) {
+      const anchoredTarget = typeof directory === 'string'
+        && directory.startsWith('/proc/self/fd/')
+        && path.basename(directory) === 'bundle'
+      if ((directory === target || anchoredTarget) && !swapped) {
         swapped = true
         await fs.rename(parent, savedParent)
         await fs.symlink(outside, parent, 'dir')
       }
       const result = await originalMkdir.call(this, directory, ...args)
-      if (directory === target) createdBundleMode = (await fs.stat(outsideBundle)).mode
+      if (directory === target || anchoredTarget) createdBundleMode = (await fs.stat(path.join(savedParent, 'bundle'))).mode
       return result
     }
     syncBuiltinESMExports()
@@ -46,15 +63,10 @@ test('R25: parent swapped after validation cannot redirect an export', { skip: p
     assert.equal(controlAfter.mode, controlBefore.mode)
     assert.equal(controlAfter.ino, controlBefore.ino)
 
-    // The failed export may leave its new empty directory: once its ancestry
-    // has changed it cannot safely remove it by pathname. No files may appear.
-    const entries = await fs.readdir(outside)
-    assert.ok(entries.every(name => name === 'control' || name === 'bundle'))
-    if (entries.includes('bundle')) {
-      assert.deepEqual(await fs.readdir(outsideBundle), [])
-      assert.equal((await fs.stat(outsideBundle)).mode, createdBundleMode, 'must not chmod the redirected directory')
-    }
-    assert.deepEqual(await fs.readdir(savedParent), [])
+    assert.deepEqual(await fs.readdir(outside), ['control'])
+    await assert.rejects(() => fs.stat(outsideBundle), /ENOENT/)
+    assert.deepEqual(await fs.readdir(path.join(savedParent, 'bundle')), [])
+    assert.equal((await fs.stat(path.join(savedParent, 'bundle'))).mode, createdBundleMode, 'must retain the anchored directory mode')
   } finally {
     fs.mkdir = originalMkdir
     syncBuiltinESMExports()
@@ -62,5 +74,47 @@ test('R25: parent swapped after validation cannot redirect an export', { skip: p
     assert.equal(path.dirname(base), os.tmpdir())
     assert.equal(await fs.realpath(base), base)
     await fs.rm(base, { recursive: true, force: true })
+  }
+})
+
+test('bundle and child swaps after validation cannot redirect sensitive files', { skip: process.platform !== 'linux' }, async () => {
+  for (const boundary of ['bundle', 'subagents']) {
+    const base = await fs.mkdtemp(path.join(os.tmpdir(), `audit-${boundary}-swap-`))
+    const workspace = path.join(base, 'workspace')
+    const outside = path.join(base, 'outside')
+    const targetBundle = path.join(workspace, 'bundle')
+    const target = boundary === 'bundle' ? targetBundle : path.join(targetBundle, 'subagents')
+    const saved = path.join(workspace, `saved-${boundary}`)
+    const trigger = boundary === 'bundle' ? '.gitignore' : 'child-native.raw.jsonl'
+    const originalOpen = fs.open
+    let swapped = false
+    try {
+      await fs.mkdir(workspace)
+      await fs.mkdir(outside)
+      const { root, config } = await fixtureTree(base)
+      fs.open = async function (file, ...args) {
+        if (!swapped && typeof file === 'string' && file.startsWith('/proc/self/fd/') && path.basename(file) === trigger) {
+          swapped = true
+          await fs.rename(target, saved)
+          await fs.symlink(outside, target, 'dir')
+        }
+        return originalOpen.call(this, file, ...args)
+      }
+      syncBuiltinESMExports()
+      const { exportAudit } = await import('../lib/export.js')
+      await assert.rejects(
+        exportAudit({ root, cwd: workspace, outDir: 'bundle', config }),
+        /export directory changed during the export/,
+      )
+      assert.equal(swapped, true, `${boundary} race must reach the final descriptor-relative open`)
+      assert.deepEqual(await fs.readdir(outside), [], `${boundary} replacement must receive no export payload`)
+      assert.ok((await fs.stat(saved)).isDirectory(), `the original ${boundary} directory remains the retained object`)
+    } finally {
+      fs.open = originalOpen
+      syncBuiltinESMExports()
+      assert.equal(path.dirname(base), os.tmpdir())
+      assert.equal(await fs.realpath(base), base)
+      await fs.rm(base, { recursive: true, force: true })
+    }
   }
 })
