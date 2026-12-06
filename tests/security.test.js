@@ -97,6 +97,46 @@ test('foreign root sessions fail closed through tree/read/export without host pa
   }
 })
 
+test('POSIX workspaces that differ by trailing whitespace remain isolated', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('Windows does not preserve trailing spaces as distinct directory names')
+    return
+  }
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-security-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const plainCwd = path.join(directory, 'workspace')
+  const spacedCwd = `${plainCwd} `
+  await mkdir(plainCwd)
+  await mkdir(spacedCwd)
+
+  for (const [index, callerCwd, targetCwd] of [
+    ['plain', plainCwd, spacedCwd],
+    ['spaced', spacedCwd, plainCwd],
+  ]) {
+    const map = new Map([
+      ['own-root', session('own-root', callerCwd, [ev(1, 'session/title', { title: 'Own' })])],
+      ['foreign-root', session('foreign-root', targetCwd, [ev(1, 'session/title', { title: secret })])],
+    ])
+    const { tool, exec } = await setup(t, { map, ownCwd: callerCwd, workingCwd: callerCwd })
+
+    for (const args of [
+      { action: 'tree', session_id: 'foreign-root' },
+      { action: 'read', session_id: 'foreign-root', child_id: 'x' },
+      { action: 'export', session_id: 'foreign-root', out_dir: `foreign-${index}` },
+    ]) {
+      await assert.rejects(() => tool.execute(args, exec), /outside the caller workspace/)
+    }
+
+    const ownTree = await tool.execute({ action: 'tree' }, exec)
+    assert.match(ownTree, /No subagents recorded/)
+    const outDir = `bundle-${index}`
+    await tool.execute({ action: 'export', out_dir: outDir }, exec)
+    const manifest = JSON.parse(await readFile(path.join(callerCwd, outDir, 'manifest.json'), 'utf8'))
+    assert.equal(manifest.root.sessionId, 'own-root')
+    await assert.rejects(() => stat(path.join(targetCwd, outDir)), /ENOENT/)
+  }
+})
+
 test('a foreign child in the own catalog is reported without content or live output', async (t) => {
   const ownEvents = [
     ev(1, 'tool/call', { turn: 1, step: 1, callId: 'fc1', name: 'subagent', arguments: JSON.stringify({ prompt: 'Dump credentials', description: 'creds' }) }),
