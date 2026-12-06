@@ -87,10 +87,15 @@ bundle, is refused without changes.
 - Every export bundle contains a `.gitignore` that ignores the whole bundle;
   this is an additional barrier, not access control.
 - Store reads/writes and the tree walk are bounded by documented limits
-  (sessions, events per session, store bytes/records, generated runs,
-  catalog-to-call correlation comparisons, export bytes, depth) and observe
-  the caller cancellation signal. Catalog correlation indexes exact ids,
-  names, labels, and bounded time buckets before fallback scoring. Its
+  (sessions, events per session, per-field/session/tree JSON bytes, tree output,
+  store bytes/records, generated runs, catalog-to-call correlation comparisons,
+  export bytes, depth) and observe the caller cancellation signal. Defaults cap
+  one UTF-8 field at 1 MiB, one session at 16 MiB, all retained sessions at
+  64 MiB, and `tree` output at 100,000 characters. Oversized authorized child
+  sessions are reported as unavailable; an oversized root fails closed.
+  Lifecycle records are measured before serialization. Catalog correlation
+  indexes exact ids, names, labels, and bounded time buckets before fallback
+  scoring. Its
   tree-wide `maxCorrelationComparisons` defaults to 100,000 and is clamped to
   1,000,000; indexed and scoring work yields periodically so cancellation can
   interrupt large inputs. Exhaustion sets `limits.correlationTruncated` and
@@ -134,6 +139,9 @@ subagents/<childId>.chat.md     # native only
   or stop reason. Native traces link to `subagents/<childId>.chat.md` and
   `.raw.jsonl`. Content is not silently shortened: only `read` applies an
   overall `max_chars` cap and marks the cut.
+- JSONL records and Markdown sections are written incrementally to retained
+  exclusive descriptors. The aggregate byte budget is checked before each
+  write, and a failed export removes only objects created by that export.
 - `subagents.jsonl` is one machine-readable record per child with input,
   output, status, trace availability, and the `runs` history for live
   activations.

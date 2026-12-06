@@ -243,6 +243,40 @@ test('export refuses a bundle above the configured size limit and leaves no dire
   }
 })
 
+test('export rejects an oversized JSON record before serializing later properties', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-export-'))
+  try {
+    let touched = false
+    const event = { payload: 'z'.repeat(300_000) }
+    Object.defineProperty(event, 'later', {
+      enumerable: true,
+      get() {
+        touched = true
+        return 'must not be serialized'
+      },
+    })
+    const root = {
+      id: 'bounded-root',
+      title: null,
+      cwd: directory,
+      header: { cwd: directory },
+      events: [event],
+      children: [],
+      counts: { runs: 0, native: 0, external: 0, untraced: 0, activations: 0 },
+      limits: {},
+    }
+    const config = resolveConfig({ dataDir: directory, maxExportBytes: 256 * 1024 })
+    await assert.rejects(
+      () => exportAudit({ root, cwd: directory, outDir: 'bounded-json', config }),
+      /exceeds the export size limit/,
+    )
+    assert.equal(touched, false)
+    await assert.rejects(() => readdir(path.join(directory, 'bounded-json')), /ENOENT/)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test('resolveExportDir requires a new directory inside cwd and rejects absolute paths', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-export-'))
   const outside = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-outside-'))

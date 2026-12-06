@@ -473,6 +473,82 @@ test('R9: session, event and cancellation limits fail closed', async () => {
   )
 })
 
+test('session byte and field budgets reject oversized child snapshots before parsing', async () => {
+  const map = new Map([
+    [rootId, {
+      header: { id: rootId, cwd: work },
+      events: [
+        { type: 'subagent/catalog', data: { childId: 'field-child', mode: 'one-shot' } },
+        { type: 'subagent/catalog', data: { childId: 'session-child', mode: 'one-shot' } },
+      ],
+    }],
+    ['field-child', {
+      header: { id: 'field-child', cwd: work },
+      events: [{ type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'x'.repeat(5_000) }] } } }],
+    }],
+    ['session-child', {
+      header: { id: 'session-child', cwd: work },
+      events: [{
+        type: 'assistant/message',
+        data: { message: { content: Array.from({ length: 20 }, () => ({ type: 'text', text: 'y'.repeat(4_000) })) } },
+      }],
+    }],
+  ])
+  const config = resolveConfig({
+    dataDir: '/tmp/subagent-audit-test',
+    maxFieldBytes: 4 * 1024,
+    maxSessionBytes: 64 * 1024,
+  })
+  const indexer = createIndexer({
+    getSessionQuery: () => ({
+      async readSession(id) {
+        const entry = map.get(id)
+        if (entry === undefined) throw new Error('missing')
+        return { session: entry.header, events: entry.events }
+      },
+    }),
+    config,
+    store: { readAll: async () => [] },
+    logger: { warn() {} },
+  })
+  const tree = await indexer.buildTree(rootId, { callerCwd: work })
+  assert.deepEqual(tree.children.map(child => child.trace.reason), ['limit-exceeded', 'limit-exceeded'])
+  assert.ok(tree.limits.sessionBytes < config.maxTotalSessionBytes, 'rejected snapshots are not retained in the aggregate budget')
+})
+
+test('tree-wide session bytes stop retaining otherwise valid child snapshots', async () => {
+  const childIds = ['aggregate-a', 'aggregate-b', 'aggregate-c']
+  const map = new Map([[rootId, {
+    header: { id: rootId, cwd: work },
+    events: childIds.map(childId => ({ type: 'subagent/catalog', data: { childId, mode: 'one-shot' } })),
+  }]])
+  for (const childId of childIds) {
+    map.set(childId, {
+      header: { id: childId, cwd: work },
+      events: [{
+        type: 'assistant/message',
+        data: { message: { content: Array.from({ length: 30 }, () => ({ type: 'text', text: 'z'.repeat(4_000) })) } },
+      }],
+    })
+  }
+  const config = resolveConfig({
+    dataDir: '/tmp/subagent-audit-test',
+    maxFieldBytes: 4 * 1024,
+    maxSessionBytes: 128 * 1024,
+    maxTotalSessionBytes: 256 * 1024,
+  })
+  const indexer = createIndexer({
+    getSessionQuery: () => ({ async readSession(id) { const entry = map.get(id); return { session: entry.header, events: entry.events } } }),
+    config,
+    store: { readAll: async () => [] },
+    logger: { warn() {} },
+  })
+  const tree = await indexer.buildTree(rootId, { callerCwd: work })
+  assert.deepEqual(tree.children.map(child => child.trace.available), [true, true, false])
+  assert.equal(tree.children[2].trace.reason, 'limit-exceeded')
+  assert.ok(tree.limits.sessionBytes <= config.maxTotalSessionBytes)
+})
+
 test('R9: a truncated live store is visible in root limits and rendering', async () => {
   const config = resolveConfig({ dataDir: '/tmp/subagent-audit-test' })
   const indexer = createIndexer({
