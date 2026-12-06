@@ -18,7 +18,11 @@ with subagent session data. There is no Client UI.
 Live lifecycle records are appended to
 `$DSH_HOME/state/subagent-audit/runs.jsonl`. The export works from durable
 session logs even for runs executed before the plugin was installed; live
-records add exact tool-call correlation when present.
+records add exact tool-call correlation when present. External live input and
+output are used only when the current parent suffix has that child's catalog
+and every activation start has a one-to-one exact match with a unique durable
+delegation call. Catalog-free or ambiguously correlated external rows are shown
+as unavailable without provider, route, prompt, output, or activation data.
 
 Correlation uses an `AsyncLocalStorage` frame around `tools/execute`, so
 overlapping asynchronous delegations keep their own input. A start without a
@@ -27,7 +31,8 @@ joined by `runId` only when identity and locality are consistent. Conflicting,
 duplicate, missing, or mixed local/external lifecycle evidence blocks the child
 history rather than exposing ambiguous records. Each activation retains only its
 own verified input/output; a single live run does not prove that earlier durable
-calls belong to it.
+calls belong to it. Catalog-free local recovery remains available only when the
+child session itself is authorized in the caller workspace.
 
 ## Tool
 
@@ -58,8 +63,10 @@ bundle, is refused without changes.
 - Trace authorization is independent of trace availability. A local or
   ambiguous child whose session is unavailable, over budget, or not proven
   authorized never contributes live prompt/output/args/route. An external
-  child is accepted only when the catalog/live parent and run agree; a
-  local/external mode conflict fails closed.
+  lifecycle boundary contributes content only when the current parent catalog,
+  exact lifecycle start, and unique durable delegation call agree for every
+  activation. Missing catalog or ambiguous correlation yields a content-free
+  unavailable entry; a local/external mode conflict also fails closed.
 - Session-store failures reach the model as safe codes only; the full error
   goes to the operator log.
 - The live store and export check permissions before writing sensitive data.

@@ -25,20 +25,20 @@ async function build(live, parentEvents = events) {
   return indexer.buildTree(parent, { callerCwd: work })
 }
 
-test('R22: incomplete live history cannot inherit older durable call or late settlement', async () => {
+test('R22: incomplete external live history is blocked from durable and live content', async () => {
   const live = [
     { kind: 'start', runId: 'new-run', childId: child, parentSessionId: parent, local: false, provider: 'codex', at: 100, input: null },
     { kind: 'end', runId: 'new-run', childId: child, parentSessionId: parent, local: false, provider: 'codex', at: 200, stopReason: 'completed', output: [] },
   ]
   const tree = await build(live)
   const run = tree.children[0]
+  assert.equal(run.status, 'unavailable')
+  assert.equal(run.trace.reason, 'unconfirmed')
   assert.equal(run.input.prompt, null)
   assert.equal(run.input.toolCallId, null)
-  assert.equal(run.input.unavailableReason, 'no-correlated-live-input')
   assert.equal(run.output.text, '')
-  assert.equal(run.output.stopReason, 'completed')
-  assert.equal(run.output.unavailableReason, 'no-correlated-live-output')
-  assert.equal(run.runs[0].output.text, '')
+  assert.equal(run.output.stopReason, null)
+  assert.deepEqual(run.runs, [])
   const serialized = JSON.stringify(serializeRun(run))
   assert.ok(!serialized.includes(oldPrompt))
   assert.ok(!serialized.includes(oldOutput))
@@ -60,9 +60,37 @@ test('R22: duplicate durable call IDs cannot provide input to an exact live fram
     { kind: 'end', runId: 'new-run', childId: child, parentSessionId: parent, local: false, provider: 'codex', at: 200, stopReason: 'completed', output: [] },
   ]
   const tree = await build(live, duplicateEvents)
+  assert.equal(tree.children[0].status, 'unavailable')
+  assert.equal(tree.children[0].trace.reason, 'unconfirmed')
   assert.equal(tree.children[0].input.prompt, null)
   assert.ok(!JSON.stringify(serializeRun(tree.children[0])).includes(oldPrompt))
   assert.ok(!renderParentMarkdown(tree, tree.children).includes(`> ${oldPrompt}`))
+})
+
+test('R22: one durable call cannot authorize two external lifecycle starts', async () => {
+  const sharedPrompt = 'SHARED_PROMPT_fixture-value-redacted'
+  const sharedOutput = 'SHARED_OUTPUT_fixture-value-redacted'
+  const parentEvents = [
+    { seq: 1, time: 10, type: 'tool/call', data: { callId: 'shared', name: 'subagent_codex', arguments: JSON.stringify({ prompt: sharedPrompt }) } },
+    { seq: 2, time: 20, type: 'subagent/catalog', data: { childId: 'child-a', mode: 'external' } },
+    { seq: 3, time: 30, type: 'subagent/catalog', data: { childId: 'child-b', mode: 'external' } },
+  ]
+  const live = ['child-a', 'child-b'].flatMap((childId, index) => [
+    { kind: 'start', runId: `run-${index}`, childId, parentSessionId: parent, local: false, provider: 'codex', at: 100 + index, input: { toolCallId: 'shared', correlation: 'exact', args: { prompt: sharedPrompt } } },
+    { kind: 'end', runId: `run-${index}`, childId, parentSessionId: parent, local: false, provider: 'codex', at: 200 + index, stopReason: 'completed', output: [{ type: 'text', text: sharedOutput }] },
+  ])
+
+  const tree = await build(live, parentEvents)
+  assert.equal(tree.children.length, 2)
+  for (const run of tree.children) {
+    assert.equal(run.status, 'unavailable')
+    assert.equal(run.trace.reason, 'unconfirmed')
+    assert.equal(run.input.prompt, null)
+    assert.equal(run.output.text, '')
+    assert.deepEqual(run.runs, [])
+  }
+  assert.ok(!JSON.stringify(tree).includes(sharedPrompt))
+  assert.ok(!JSON.stringify(tree).includes(sharedOutput))
 })
 
 test('R22: an offline-only audit still uses its durable boundary', async () => {
