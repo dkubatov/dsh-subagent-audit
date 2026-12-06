@@ -89,8 +89,11 @@ test('R22: one durable call cannot authorize two external lifecycle starts', asy
     assert.equal(run.output.text, '')
     assert.deepEqual(run.runs, [])
   }
-  assert.ok(!JSON.stringify(tree).includes(sharedPrompt))
-  assert.ok(!JSON.stringify(tree).includes(sharedOutput))
+  // Parent events remain available in the tree; only the child records must
+  // omit content from the unconfirmed lifecycle claims.
+  const childRecords = JSON.stringify(tree.children.map(serializeRun))
+  assert.ok(!childRecords.includes(sharedPrompt))
+  assert.ok(!childRecords.includes(sharedOutput))
 })
 
 test('R22: an offline-only audit still uses its durable boundary', async () => {
