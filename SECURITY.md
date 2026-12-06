@@ -73,8 +73,11 @@ runtime субагентов, пишущий lifecycle-события и catalog
 - **Auth is independent of trace availability.** Недоступная, лимитированная или
   неоднозначная локальная сессия не даёт права использовать host-global live
   prompt/output/args/route. Конфликт catalog.mode и live.local разрешается
-  безопасным отказом. External boundary принимается только при согласии
-  родителя, catalog и конкретного запуска.
+  безопасным отказом. External live boundary содержит данные только при наличии
+  catalog в текущем собственном суффиксе родителя и однозначном exact-сопоставлении
+  каждого lifecycle start с уникальным durable tool call того же суффикса.
+  Catalog-free и неоднозначные external-записи отображаются без provider, route,
+  prompt, output и activation data.
 - **Path containment.** Экспорт пишется только внутри рабочего каталога;
   абсолютные пути (в том числе внутри каталога), `..` и symlink-родители,
   выводящие за пределы каталога, отклоняются. Целевой каталог обязан быть новым.

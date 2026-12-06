@@ -127,7 +127,7 @@ test('a missing sessionQuery service is a model-safe hard error', async () => {
   await assert.rejects(() => build({ sessionQuery: null }), /cannot read session "root-session": session log service is unavailable/)
 })
 
-test('live runs without a catalog row join the tree and respect maxDepth', async () => {
+test('catalog-free external live runs are content-free while local recovery respects maxDepth', async () => {
   const live = [
     { v: 1, kind: 'start', at: 1_600, runId: 'run-a', childId: 'child-native', parentSessionId: rootId, provider: 'spawn', local: true, input: { toolCallId: 'nope' } },
     { v: 1, kind: 'start', at: 1_700, runId: 'run-b', childId: 'ghost', parentSessionId: rootId, provider: 'codex', local: false },
@@ -140,17 +140,21 @@ test('live runs without a catalog row join the tree and respect maxDepth', async
   const ghost = tree.children.find(child => child.id === 'ghost')
   assert.equal(ghost.mode, 'external')
   assert.equal(ghost.local, false)
-  assert.equal(ghost.status, 'error')
-  assert.equal(ghost.output.source, null, 'an end record without output contributes no text')
+  assert.equal(ghost.status, 'unavailable')
+  assert.equal(ghost.provider, null)
+  assert.equal(ghost.input.prompt, null)
+  assert.equal(ghost.output.source, null)
   assert.equal(ghost.output.text, '')
-  assert.equal(ghost.startedAt, 1_700)
-  assert.equal(ghost.endedAt, 1_800)
+  assert.equal(ghost.createdAt, null)
+  assert.equal(ghost.startedAt, null)
+  assert.equal(ghost.endedAt, null)
   assert.equal(ghost.name, null)
   assert.equal(ghost.label, null)
-  assert.equal(ghost.trace.reason, 'external-provider')
-  assert.equal(ghost.runId, 'run-b')
+  assert.equal(ghost.trace.reason, 'unconfirmed')
+  assert.equal(ghost.runId, null)
+  assert.deepEqual(ghost.runs, [])
   assert.ok(!tree.children.some(child => child.id === 'other-parent-child'))
-  assert.deepEqual(tree.counts, { runs: 3, native: 1, external: 2, untraced: 0, activations: 2 })
+  assert.deepEqual(tree.counts, { runs: 3, native: 1, external: 1, untraced: 1, activations: 1 })
 
   // A live toolCallId that matches nothing falls back to the heuristic match.
   const native = tree.children.find(child => child.id === nativeChildId)
@@ -400,7 +404,7 @@ test('R3: a cycle is not traversed and duplicate catalog rows collapse', async (
   assert.equal(tree.children[0].children[0].children.length, 0)
 })
 
-test('R5: live-only input is restored and requested models are not reported as resolved', async () => {
+test('R5: catalog-free external input and output remain unavailable', async () => {
   const live = [
     {
       v: 1, kind: 'start', at: 100, runId: 'r1', childId: 'ghost', parentSessionId: rootId,
@@ -419,12 +423,15 @@ test('R5: live-only input is restored and requested models are not reported as r
   ]
   const tree = await build({ live })
   const ghost = tree.children.find(child => child.id === 'ghost')
-  assert.equal(ghost.input.prompt, 'Live prompt')
-  assert.equal(ghost.input.model, 'requested-model')
-  assert.equal(ghost.input.modelSource, 'requested')
-  assert.equal(ghost.input.llmProvider, 'openai')
-  assert.equal(ghost.toolCall.confidence, 'live-record')
-  assert.equal(ghost.output.text, 'Live output')
+  assert.equal(ghost.status, 'unavailable')
+  assert.equal(ghost.trace.reason, 'unconfirmed')
+  assert.equal(ghost.provider, null)
+  assert.equal(ghost.input.prompt, null)
+  assert.equal(ghost.input.model, null)
+  assert.equal(ghost.input.llmProvider, null)
+  assert.equal(ghost.toolCall, null)
+  assert.equal(ghost.output.text, '')
+  assert.deepEqual(ghost.runs, [])
 })
 
 test('R7: a second activation of one child does not inherit the first run result', async () => {

@@ -78,14 +78,27 @@ for (const [label, records, options] of [
   })
 }
 
-for (const [label, local] of [['external', false], ['local', true]]) {
-  test(`R21 public actions preserve ordinary ${label} activation`, async () => {
-    const result = await runPublic([start('normal', local, 1), end('normal', local, 2)], { childSession: local })
-    assert.match(result.tree, /r21-child/)
-    assert.match(result.jsonl, /allowed-prompt-1/)
-    assert.match(result.jsonl, /allowed-output-2/)
-    assert.match(result.read, /allowed-output-2|authorized-session-answer/)
-    assert.match(result.chat, /allowed-prompt-1/)
-    assert.match(result.chat, /allowed-output-2/)
-  })
-}
+test('R21 public actions preserve an ordinary authorized local activation', async () => {
+  const result = await runPublic([start('normal', true, 1), end('normal', true, 2)], { childSession: true })
+  assert.match(result.tree, /r21-child/)
+  assert.match(result.jsonl, /allowed-prompt-1/)
+  assert.match(result.jsonl, /allowed-output-2/)
+  assert.match(result.read, /allowed-output-2|authorized-session-answer/)
+  assert.match(result.chat, /allowed-prompt-1/)
+  assert.match(result.chat, /allowed-output-2/)
+})
+
+test('R21 public actions block catalog-free external activation content', async () => {
+  const result = await runPublic([start('normal', false, 1), end('normal', false, 2)])
+  assert.match(result.tree, /r21-child/)
+  assert.match(result.tree, /unavailable/)
+  assert.match(result.read, /unavailable/)
+  for (const value of [result.tree, result.read, result.jsonl, result.chat, result.attached]) {
+    assert.doesNotMatch(JSON.stringify(value), /allowed-(?:prompt|output)/)
+  }
+  const run = JSON.parse(result.jsonl.trim())
+  assert.equal(run.provider, null)
+  assert.equal(run.input.prompt, null)
+  assert.equal(run.output.text, '')
+  assert.deepEqual(run.runs, [])
+})

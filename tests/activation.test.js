@@ -109,11 +109,12 @@ test('R14: a new run does not inherit the previous prompt or settlement', async 
     ev(1, 'tool/call', { callId: 'call-1', name: 'subagent_codex', arguments: JSON.stringify({ prompt: 'OLD_PROMPT' }) }),
     ev(2, 'subagent/catalog', { childId, mode: 'external', name: 'agent-x' }),
     settlement(3, 'completed', 'OLD_SETTLEMENT', 1_200),
+    ev(4, 'tool/call', { callId: 'call-2', name: 'subagent_codex', arguments: '{}' }),
   ]
   const live = [
-    { v: 1, kind: 'start', at: 1_100, runId: 'run-1', childId, parentSessionId: rootId, provider: 'codex', local: false, input: { toolName: 'subagent_codex', toolCallId: 'call-1', args: { prompt: 'OLD_PROMPT' } } },
+    { v: 1, kind: 'start', at: 1_100, runId: 'run-1', childId, parentSessionId: rootId, provider: 'codex', local: false, input: { toolName: 'subagent_codex', toolCallId: 'call-1', correlation: 'exact', args: { prompt: 'OLD_PROMPT' } } },
     { v: 1, kind: 'end', at: 1_150, runId: 'run-1', childId, parentSessionId: rootId, provider: 'codex', local: false, stopReason: 'completed', output: [{ type: 'text', text: 'OLD_OUTPUT' }] },
-    { v: 1, kind: 'start', at: 1_300, runId: 'run-2', childId, parentSessionId: rootId, provider: 'codex', local: false, input: null },
+    { v: 1, kind: 'start', at: 1_300, runId: 'run-2', childId, parentSessionId: rootId, provider: 'codex', local: false, input: { toolName: 'subagent_codex', toolCallId: 'call-2', correlation: 'exact', args: null } },
     { v: 1, kind: 'end', at: 1_350, runId: 'run-2', childId, parentSessionId: rootId, provider: 'codex', local: false, stopReason: 'error', output: [] },
   ]
   const sessionQuery = {
