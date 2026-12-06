@@ -2,7 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'
-import { DEFAULT_EXPORT_DIR_NAME, DEFAULT_MAX_DEPTH, DEFAULT_SUBAGENT_TOOL_PATTERN, resolveConfig } from '../lib/config.js'
+import {
+  DEFAULT_EXPORT_DIR_NAME,
+  DEFAULT_MAX_CORRELATION_COMPARISONS,
+  DEFAULT_MAX_DEPTH,
+  DEFAULT_SUBAGENT_TOOL_PATTERN,
+  MAX_CORRELATION_COMPARISONS,
+  resolveConfig,
+} from '../lib/config.js'
 
 test('defaults come from the documented constants', () => {
   const config = resolveConfig({}, {})
@@ -63,9 +70,12 @@ test('resource limits have documented defaults and clamps', () => {
   assert.equal(config.maxSessions, 200)
   assert.equal(config.maxEventsPerSession, 200_000)
   assert.equal(config.maxExportBytes, 50 * 1024 * 1024)
+  assert.equal(config.maxCorrelationComparisons, DEFAULT_MAX_CORRELATION_COMPARISONS)
   assert.deepEqual(config.excludedToolNames, ['subagent_audit'])
   assert.equal(resolveConfig({ maxSessions: 0 }).maxSessions, 1)
   assert.equal(resolveConfig({ maxExportBytes: 1 }).maxExportBytes, 256 * 1024)
+  assert.equal(resolveConfig({ maxCorrelationComparisons: 0 }).maxCorrelationComparisons, 1)
+  assert.equal(resolveConfig({ maxCorrelationComparisons: 1e9 }).maxCorrelationComparisons, MAX_CORRELATION_COMPARISONS)
 })
 
 test('exportDirName cannot escape the working directory', () => {
