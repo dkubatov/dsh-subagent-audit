@@ -65,8 +65,12 @@ bundle, is refused without changes.
   owned by the effective user. An opened file is checked against its expected
   identity, and permissions and append use the same descriptor; new files use
   exclusive creation. Existing directories/files must be tightened successfully
-  or the write is refused. Symlinks are refused and writes use `O_NOFOLLOW`
-  where supported. Export directories/files use `0700`/`0600` on POSIX.
+  or the write is refused. Symlinks are refused; export requires `O_NOFOLLOW`,
+  while other writes use it where supported. On Linux, export retains workspace,
+  bundle, and child-directory descriptors
+  and creates every entry through `/proc/self/fd`; if that anchor is unavailable,
+  export fails before creating the bundle. Export directories/files use
+  `0700`/`0600` on POSIX.
   An existing POSIX store file that the effective user cannot open for writing
   (for example mode `0400`) is refused rather than chmodded by pathname; an
   operator must repair its permissions. Windows ACLs are not equivalent to
@@ -124,10 +128,8 @@ subagents/<childId>.chat.md     # native only
   directory, and never replaces an existing directory.
 - Raw logs are not redacted. Treat exported Markdown/JSONL as sensitive and do
   not publish them.
-- Export uses exclusive creation and checks directory/file identity, but these
-  are not atomic with path operations. A reproduced parent-swap scenario is now
-  detected before sensitive writes and may leave an empty directory outside;
-  other TOCTOU races remain possible. Disable or restrict export when workspace
-  parents can be modified concurrently by an untrusted party. This residual
-  risk is for Human Review and is not silently accepted.
+- Export is available only when Linux `/proc/self/fd` provides a verified view
+  of each retained directory descriptor. Parent, bundle, and `subagents`
+  pathname replacements may cause a safe refusal, but file creation continues
+  to address the retained in-workspace object and cannot follow the replacement.
 - Phase 1 has no Client UI and adds no new session event types.
