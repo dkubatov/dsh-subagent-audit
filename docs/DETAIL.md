@@ -87,10 +87,16 @@ bundle, is refused without changes.
 - Every export bundle contains a `.gitignore` that ignores the whole bundle;
   this is an additional barrier, not access control.
 - Store reads/writes and the tree walk are bounded by documented limits
-  (sessions, events per session, store bytes/records, generated runs, export
-  bytes, depth) and observe the caller cancellation signal. Truncation is
-  reported in root `limits` and rendered output; the plugin never presents
-  incomplete data as a complete pass.
+  (sessions, events per session, store bytes/records, generated runs,
+  catalog-to-call correlation comparisons, export bytes, depth) and observe
+  the caller cancellation signal. Catalog correlation indexes exact ids,
+  names, labels, and bounded time buckets before fallback scoring. Its
+  tree-wide `maxCorrelationComparisons` defaults to 100,000 and is clamped to
+  1,000,000; indexed and scoring work yields periodically so cancellation can
+  interrupt large inputs. Exhaustion sets `limits.correlationTruncated` and
+  omits an unfinished heuristic link instead of publishing a partial match.
+  Truncation is reported in root `limits` and rendered output; the plugin never
+  presents incomplete data as a complete pass.
 - A refused live-store write attempts a durable `.degraded` marker only in a
   verified safe store directory. If this fails, the current process reports
   in-memory degradation and logs the failure, but cannot preserve that warning

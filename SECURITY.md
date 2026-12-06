@@ -92,9 +92,12 @@ runtime субагентов, пишущий lifecycle-события и catalog
   экспорт не обрезает блоки молча и ограничен `maxExportBytes`. Входные размеры
   валидируются и зажимаются.
 - **Bounded traversal.** Лимиты `maxSessions`, `maxEventsPerSession`, `maxRuns`,
-  `maxDepth`, `maxStoreBytes`, `maxStoreRecords` и cancellation signal
-  обязательны; при достижении лимита неполнота явно отражается в
-  `limits`/ошибке, а не выдаётся за полный PASS.
+  `maxCorrelationComparisons`, `maxDepth`, `maxStoreBytes`, `maxStoreRecords`
+  и cancellation signal обязательны. Корреляция catalog/tool-call использует
+  индексы и общий для дерева бюджет сравнений, периодически освобождает event
+  loop для проверки отмены, а незавершённое эвристическое сопоставление не
+  публикует. При достижении лимита неполнота явно отражается в `limits`/ошибке,
+  а не выдаётся за полный PASS.
 - **Degradation reporting.** При отказе записи live-store плагин пытается
   безопасно создать устойчивый `.degraded`-маркер. Если это невозможно, признак
   остаётся только в памяти и логе; после перезапуска гарантировать обнаружение

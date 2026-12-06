@@ -575,6 +575,27 @@ test('R19: maxRuns bounds generated nodes and marks truncation', async () => {
   assert.match(renderTree(tree), /Run limit reached/)
 })
 
+test('catalog correlation has a tree-wide budget and reports omitted links', async () => {
+  const map = new Map([
+    [rootId, { header: { id: rootId, cwd: work }, events: [
+      { seq: 1, time: 1, type: 'tool/call', data: { callId: 'call-a', name: 'subagent', arguments: '{}' } },
+      { seq: 2, time: 2, type: 'tool/call', data: { callId: 'call-b', name: 'subagent', arguments: '{}' } },
+      { seq: 3, time: 3, type: 'subagent/catalog', data: { childId: 'a', mode: 'external' } },
+      { seq: 4, time: 4, type: 'subagent/catalog', data: { childId: 'b', mode: 'external' } },
+    ] }],
+  ])
+  const query = { async readSession(id) { const e = map.get(id); if (e === undefined) throw new Error('missing'); return { session: e.header, events: e.events } } }
+  const config = resolveConfig({ dataDir: '/example/state', maxCorrelationComparisons: 1 })
+  const indexer = createIndexer({ getSessionQuery: () => query, config, store: { readAll: async () => [] }, logger: { warn() {} } })
+  const tree = await indexer.buildTree(rootId, { callerCwd: work })
+  assert.equal(tree.limits.maxCorrelationComparisons, 1)
+  assert.equal(tree.limits.correlationComparisons, 1)
+  assert.equal(tree.limits.correlationTruncated, true)
+  assert.equal(tree.children[0].toolCall, null, 'a partially scored catalog is not linked')
+  const { renderTree } = await import('../lib/render.js')
+  assert.match(renderTree(tree), /Correlation limit reached; some delegation links are omitted/)
+})
+
 test('R19: a degraded live store is visible to the model and manifest limits', async () => {
   const config = resolveConfig({ dataDir: '/example/state' })
   const indexer = createIndexer({

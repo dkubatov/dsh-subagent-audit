@@ -55,7 +55,7 @@ test('parseSettlements reads the sender and stop reason', () => {
   assert.equal(rows[0].text, 'Done')
 })
 
-test('matches by name, then label, and never reuses a call', () => {
+test('matches by name, then label, and never reuses a call', async () => {
   const catalogs = [
     { childId: 'a', name: 'agent-a', label: 'Alpha', seq: 10, time: 100 },
     { childId: 'b', name: 'agent-b', label: 'Beta', seq: 20, time: 200 },
@@ -64,26 +64,30 @@ test('matches by name, then label, and never reuses a call', () => {
     { callId: 'c1', toolName: 'subagent', args: { name: 'agent-a', description: 'Wrong label' }, seq: 5, time: 100 },
     { callId: 'c2', toolName: 'subagent_codex', args: { description: 'Beta' }, seq: 15, time: 200 },
   ]
-  const matches = matchCatalogsToCalls({ catalogs, calls })
+  const { matches } = await matchCatalogsToCalls({ catalogs, calls })
   assert.equal(matches.get('a').call.callId, 'c1')
   assert.equal(matches.get('a').confidence, 'name')
   assert.equal(matches.get('b').call.callId, 'c2')
   assert.equal(matches.get('b').confidence, 'label')
 })
 
-test('exact live correlation wins', () => {
+test('exact live correlation wins', async () => {
   const catalogs = [{ childId: 'a', name: 'agent-a', label: 'Alpha', seq: 10, time: 100 }]
   const calls = [
     { callId: 'c1', toolName: 'subagent', args: { description: 'Alpha' }, seq: 5, time: 100 },
     { callId: 'c2', toolName: 'subagent', args: { description: 'Alpha' }, seq: 6, time: 100 },
   ]
-  const matches = matchCatalogsToCalls({
+  const result = await matchCatalogsToCalls({
     catalogs,
     calls,
     liveByChild: new Map([['a', { toolCallId: 'c2' }]]),
+    maxComparisons: 0,
   })
+  const { matches } = result
   assert.equal(matches.get('a').call.callId, 'c2')
   assert.equal(matches.get('a').confidence, 'exact')
+  assert.equal(result.comparisons, 0)
+  assert.equal(result.truncated, false)
 })
 
 test('parseSubagentToolCalls keeps only the configured family', () => {
@@ -141,16 +145,16 @@ test('matching skips calls after the catalog row and falls back when a live id i
     { callId: 'early', args: {}, seq: 1, time: 990 },
     { callId: 'named', args: { name: 'named' }, seq: 4, time: 5_000 },
   ]
-  const matches = matchCatalogsToCalls({ catalogs, calls, liveByChild: new Map([['a', { toolCallId: 'missing' }]]) })
+  const { matches } = await matchCatalogsToCalls({ catalogs, calls, liveByChild: new Map([['a', { toolCallId: 'missing' }]]) })
   assert.equal(matches.get('a').call.callId, 'early', 'live id that matches nothing falls back to the heuristic')
   assert.equal(matches.get('a').confidence, 'heuristic')
   assert.equal(matches.get('b').call.callId, 'named')
   assert.equal(matches.get('b').confidence, 'name')
-  const none = matchCatalogsToCalls({ catalogs: [{ childId: 'z', name: null, label: null, seq: 1, time: 0 }], calls: [] })
-  assert.equal(none.size, 0)
+  const none = await matchCatalogsToCalls({ catalogs: [{ childId: 'z', name: null, label: null, seq: 1, time: 0 }], calls: [] })
+  assert.equal(none.matches.size, 0)
 })
 
-test('R6: exact matches are reserved before heuristic assignment', () => {
+test('R6: exact matches are reserved before heuristic assignment', async () => {
   const catalogs = [
     { childId: 'a', name: null, label: 'Same', seq: 10, time: 100 },
     { childId: 'b', name: null, label: 'Same', seq: 20, time: 200 },
@@ -159,7 +163,7 @@ test('R6: exact matches are reserved before heuristic assignment', () => {
     { callId: 'c1', toolName: 'subagent', args: { description: 'Same' }, seq: 5, time: 100 },
     { callId: 'c2', toolName: 'subagent', args: { description: 'Same' }, seq: 6, time: 100 },
   ]
-  const matches = matchCatalogsToCalls({
+  const { matches } = await matchCatalogsToCalls({
     catalogs,
     calls,
     liveByChild: new Map([['a', { toolCallId: 'c2' }]]),
@@ -168,6 +172,57 @@ test('R6: exact matches are reserved before heuristic assignment', () => {
   assert.equal(matches.get('a').confidence, 'exact')
   assert.equal(matches.get('b').call.callId, 'c1')
   assert.equal(matches.get('b').confidence, 'label')
+})
+
+test('correlation indexes named candidates before spending the comparison budget', async () => {
+  const catalogs = [{ childId: 'a', name: 'target', label: null, seq: 10, time: 0 }]
+  const calls = [
+    { callId: 'other', args: { name: 'other' }, seq: 1, time: 50_000 },
+    { callId: 'target', args: { name: 'target' }, seq: 2, time: 50_000 },
+  ]
+  const result = await matchCatalogsToCalls({ catalogs, calls, maxComparisons: 1 })
+  assert.equal(result.matches.get('a').call.callId, 'target')
+  assert.equal(result.comparisons, 1)
+  assert.equal(result.truncated, false)
+})
+
+test('indexed correlation preserves original call order when scores tie', async () => {
+  const catalogs = [{ childId: 'a', name: 'same', label: null, seq: 10, time: 1_000 }]
+  const calls = [
+    { callId: 'first', args: { name: 'same' }, seq: 1, time: 1_000 },
+    { callId: 'second', args: { name: 'same' }, seq: 1, time: 1_000 },
+  ]
+  const result = await matchCatalogsToCalls({ catalogs, calls })
+  assert.equal(result.matches.get('a').call.callId, 'first')
+})
+
+test('correlation omits a partial match when its comparison budget is exhausted', async () => {
+  const catalogs = [{ childId: 'a', name: null, label: null, seq: 10, time: 0 }]
+  const calls = [
+    { callId: 'first', args: {}, seq: 1, time: 0 },
+    { callId: 'second', args: {}, seq: 2, time: 0 },
+  ]
+  const result = await matchCatalogsToCalls({ catalogs, calls, maxComparisons: 1 })
+  assert.equal(result.matches.size, 0)
+  assert.equal(result.comparisons, 1)
+  assert.equal(result.truncated, true)
+})
+
+test('correlation yields and observes cancellation during large indexes', async () => {
+  const controller = new AbortController()
+  const calls = Array.from({ length: 5_000 }, (_, index) => ({
+    callId: `call-${index}`,
+    args: {},
+    seq: index,
+    time: index,
+  }))
+  const pending = matchCatalogsToCalls({
+    catalogs: [{ childId: 'a', name: null, label: null, seq: 6_000, time: 6_000 }],
+    calls,
+    signal: controller.signal,
+  })
+  queueMicrotask(() => controller.abort())
+  await assert.rejects(pending, error => error.name === 'AbortError')
 })
 
 test('R4: the plugin audit tool can be excluded from delegation calls', () => {
