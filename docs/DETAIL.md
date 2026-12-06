@@ -48,7 +48,9 @@ bundle, is refused without changes.
 
 - Only sessions whose recorded working directory is canonically (realpath)
   the calling session's directory or a subfolder of it can be audited. Lexical
-  matches and unresolved/missing cwds are not accepted. A `session_id` from
+  matches and unresolved/missing cwds are not accepted. Valid pathname
+  characters, including whitespace, are preserved before canonicalization so
+  distinct filesystem paths cannot alias through trimming. A `session_id` from
   another workspace is refused; a child listed by the parent but recorded
   elsewhere is shown without any content (`trace.reason: "unauthorized"`), and
   its live records are not used. A caller without a resolvable recorded working

@@ -35,7 +35,7 @@ npm test
 npm run check
 ```
 
-`npm test` запускает 141 тест. `npm run check` проверяет синтаксис JS/MJS-файлов. Проверки выполнены на Linux с Node.js 24.21.0; Windows-прогон не выполнялся.
+`npm test` запускает 142 теста. `npm run check` проверяет синтаксис JS/MJS-файлов. Проверки выполнены на Linux с Node.js 24.21.0; Windows-прогон не выполнялся.
 
 ## Безопасность
 
