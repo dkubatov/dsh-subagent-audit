@@ -88,12 +88,16 @@ runtime субагентов, пишущий lifecycle-события и catalog
 - **Least data in model context.** Ошибки сервисов передаются модели только
   безопасными кодами; полный текст — в лог оператора. Секреты не попадают в
   сообщения об ошибках.
-- **Bounded output.** `read` ограничен `max_chars` и явно помечает обрезку;
-  экспорт не обрезает блоки молча и ограничен `maxExportBytes`. Входные размеры
-  валидируются и зажимаются.
+- **Bounded output.** `read` ограничен `max_chars`, `tree` — `maxTreeChars`, и
+  оба явно помечают обрезку. Экспорт не обрезает блоки молча, пишет JSONL и
+  Markdown частями прямо в эксклюзивные дескрипторы и проверяет общий
+  `maxExportBytes` до каждой записи. Входные размеры валидируются и зажимаются.
 - **Bounded traversal.** Лимиты `maxSessions`, `maxEventsPerSession`, `maxRuns`,
-  `maxCorrelationComparisons`, `maxDepth`, `maxStoreBytes`, `maxStoreRecords`
-  и cancellation signal обязательны. Корреляция catalog/tool-call использует
+  `maxCorrelationComparisons`, `maxDepth`, `maxStoreBytes`, `maxStoreRecords`,
+  `maxFieldBytes`, `maxSessionBytes`, `maxTotalSessionBytes` и cancellation
+  signal обязательны. JSON-бюджет проверяется линейным обходом до разбора
+  полей и рендеринга; lifecycle-запись проверяется до `JSON.stringify`.
+  Корреляция catalog/tool-call использует
   индексы и общий для дерева бюджет сравнений, периодически освобождает event
   loop для проверки отмены, а незавершённое эвристическое сопоставление не
   публикует. При достижении лимита неполнота явно отражается в `limits`/ошибке,

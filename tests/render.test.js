@@ -36,6 +36,9 @@ test('renderTree lists nested runs and reports an empty tree', async () => {
   const nestedText = renderTree(nested)
   assert.match(nestedText, /Root: `root-session`$/m)
   assert.match(nestedText, /   └─ deep \[external\] — completed, no trace/)
+  const bounded = renderTree({ ...tree, children: Array.from({ length: 100 }, (_, index) => ({ ...tree.children[0], id: `child-${index}`, name: `agent-${index}` })) }, 200)
+  assert.ok(bounded.length <= 200)
+  assert.match(bounded, /tree output truncated/)
   assert.equal(renderTree(eventLog([])), '# Subagent tree\n\nRoot: `root-session`\nRuns: 0 (native 0, external 0, untraced 0)\n\n_No subagents recorded for this session._\n')
   assert.equal(renderTree({ ...eventLog([]), children: 'nope' }), renderTree(eventLog([])))
 })
@@ -202,10 +205,25 @@ test('renderRead truncates on a line boundary and renders external boundaries', 
 
   const short = renderRead(native, 300)
   assert.match(short, /_… output truncated at 300 characters; use action=export for the full bundle\._\n$/)
+  assert.ok(short.length <= 300)
   const boundary = renderRead(native, 40)
-  assert.match(boundary, /_… output truncated at 40 characters; use action=export for the full bundle\._\n$/)
+  assert.ok(boundary.length <= 40)
   const full = renderRead(native, 200_000)
   assert.ok(!full.includes('truncated'))
+
+  let visitedOmittedEvent = false
+  const omitted = {}
+  Object.defineProperty(omitted, 'type', { get() { visitedOmittedEvent = true; return 'other' } })
+  const guarded = renderRead({
+    ...native,
+    trace: { ...native.trace, inheritedEventCount: 0, ownEventCount: 2 },
+    session: { events: [
+      { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'x'.repeat(2_000) }] } } },
+      omitted,
+    ] },
+  }, 600)
+  assert.match(guarded, /output truncated/)
+  assert.equal(visitedOmittedEvent, false, 'bounded read does not inspect events after the output budget is exhausted')
 
   const boundaryText = renderExternalBoundary(external)
   assert.match(boundaryText, /# External subagent agent-2 — External review/)

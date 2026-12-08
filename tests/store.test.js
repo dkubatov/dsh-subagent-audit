@@ -117,6 +117,27 @@ test('R9: append stops at the size bound and keeps existing records', async () =
   }
 })
 
+test('oversized records are refused before JSON serialization hooks run', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-'))
+  try {
+    let serialized = false
+    const record = { payload: 'x'.repeat(100) }
+    Object.defineProperty(record, 'later', {
+      enumerable: true,
+      get() {
+        serialized = true
+        return 'must not be read'
+      },
+    })
+    const store = new JsonlStore(directory, 'runs.jsonl', { warn() {} }, { maxRecordBytes: 64 })
+    await store.append(record)
+    assert.equal(serialized, false)
+    assert.equal(store.degraded.reason, 'record-too-large')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test('R10: an existing group-readable store file is tightened to 0600', async () => {
   if (process.platform === 'win32') return
   const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-'))

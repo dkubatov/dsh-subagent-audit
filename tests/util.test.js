@@ -10,6 +10,7 @@ import {
   hasToolCallContent,
   isObject,
   isSubagentToolName,
+  measureJsonValue,
   oneLine,
   quote,
   reasoningFromContent,
@@ -64,7 +65,15 @@ test('truncate reports the cut and rejects invalid limits', () => {
 test('fence uses enough backticks for its content', () => {
   assert.equal(fence('x', 'json'), '```json\nx\n```')
   assert.equal(fence('a ``` b'), '````\na ``` b\n````')
+  assert.equal(fence(`a ${'`'.repeat(10_000)} b`).startsWith(`${'`'.repeat(10_001)}\n`), true)
   assert.equal(fence(null), '```\n\n```')
+})
+
+test('JSON budgets reject fields and totals before serialization', () => {
+  assert.deepEqual(measureJsonValue({ text: 'ok' }, { maxBytes: 20, maxStringBytes: 10 }), { ok: true, bytes: 13 })
+  assert.equal(measureJsonValue({ text: 'x'.repeat(11) }, { maxBytes: 100, maxStringBytes: 10 }).reason, 'field-limit')
+  assert.equal(measureJsonValue({ text: 'x'.repeat(20) }, { maxBytes: 10, maxStringBytes: 100 }).reason, 'byte-limit')
+  assert.equal(measureJsonValue({ toJSON() { return 'x' } }, { maxBytes: 100 }).reason, 'unsupported')
 })
 
 test('quote prefixes every line and oneLine collapses whitespace', () => {
