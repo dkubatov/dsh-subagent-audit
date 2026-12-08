@@ -32,7 +32,11 @@ duplicate, missing, or mixed local/external lifecycle evidence blocks the child
 history rather than exposing ambiguous records. Each activation retains only its
 own verified input/output; a single live run does not prove that earlier durable
 calls belong to it. Catalog-free local recovery remains available only when the
-child session itself is authorized in the caller workspace.
+child session itself is authorized in the caller workspace. Without run-bound
+live history, multiple settlement notices for one child are kept separate from
+durable calls: the synthetic top-level input/output, status, and end time remain
+unavailable, and Markdown reports the attribution ambiguity explicitly. A
+single offline call and settlement retain the durable fallback behavior.
 
 ## Tool
 
@@ -136,7 +140,9 @@ subagents/<childId>.chat.md     # native only
   inline. For continuable children each activation is rendered separately with
   its own prompt/output/status. Settlement notices lack a run identifier, so
   they remain uncorrelated (`runId: null`) rather than being assigned by time
-  or stop reason. Native traces link to `subagents/<childId>.chat.md` and
+  or stop reason. If multiple offline settlements exist without lifecycle run
+  IDs, no call/output pair is synthesized and the ambiguity is shown explicitly.
+  Native traces link to `subagents/<childId>.chat.md` and
   `.raw.jsonl`. Content is not silently shortened: only `read` applies an
   overall `max_chars` cap and marks the cut.
 - JSONL records and Markdown sections are written incrementally to retained

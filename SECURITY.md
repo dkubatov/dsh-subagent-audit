@@ -119,6 +119,9 @@ runtime субагентов, пишущий lifecycle-события и catalog
   parent/child и local; противоречивая история закрывается целиком. Второй
   запуск не наследует prompt/output первого. Settlement без идентификатора run
   остаётся несопоставленным; enrichment и Markdown сохраняют активации раздельно.
+  Если без live-истории для одного child есть несколько settlement, durable calls
+  и settlement остаются отдельными, а синтетические верхнеуровневые input/output,
+  status и endedAt не публикуются.
 - **Fork suffix.** Для сессии с `inheritedEventCount` catalog/tool calls/
   settlement/descriptor читаются только из собственного суффикса; обход
   защищён от циклов и повторного появления ребёнка.

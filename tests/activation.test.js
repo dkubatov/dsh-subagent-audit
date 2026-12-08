@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createIndexer } from '../lib/indexer.js'
 import { resolveConfig } from '../lib/config.js'
 import { enrichParentEvents, serializeRun } from '../lib/export.js'
-import { renderParentMarkdown } from '../lib/render.js'
+import { renderParentMarkdown, renderRead } from '../lib/render.js'
 import { work } from './helpers/workspace.js'
 
 const rootId = 'root-activation'
@@ -25,6 +25,109 @@ function settlement(seq, stopReason, text, time) {
     source: { kind: 'subagent-settled', senderSessionId: childId, stopReason, summary: 'finished' },
   }, { surfaceOp: 'append', time })
 }
+
+async function buildOffline(rootEvents) {
+  const sessionQuery = {
+    async readSession(id) {
+      if (id === rootId) {
+        return { session: { id: rootId, version: 1, createdAt: 1, cwd: work }, inheritedEventCount: 0, events: rootEvents }
+      }
+      if (id === childId) {
+        return { session: { id: childId, version: 1, createdAt: 1_020, cwd: work }, inheritedEventCount: 0, events: [] }
+      }
+      throw new Error('missing')
+    },
+  }
+  const indexer = createIndexer({
+    getSessionQuery: () => sessionQuery,
+    config: resolveConfig({ dataDir: '/example/state' }),
+    store: { readAll: async () => [] },
+    logger: { warn() {} },
+  })
+  return indexer.buildTree(rootId, { callerCwd: work })
+}
+
+test('offline continuations do not combine an earlier call with a later settlement', async () => {
+  const rootEvents = [
+    ev(1, 'tool/call', {
+      callId: 'call-1',
+      name: 'subagent',
+      arguments: JSON.stringify({ prompt: 'PROMPT-ONE', description: 'One' }),
+    }),
+    ev(2, 'subagent/catalog', { childId, mode: 'continuable', label: 'One', name: 'agent-x', childCreatedAt: 1_020 }),
+    settlement(3, 'completed', 'OUTPUT-ONE', 1_200),
+    ev(4, 'tool/call', {
+      callId: 'call-2',
+      name: 'subagent',
+      arguments: JSON.stringify({ prompt: 'PROMPT-TWO', name: 'agent-x' }),
+    }),
+    settlement(5, 'error', 'OUTPUT-TWO', 1_400),
+  ]
+  const tree = await buildOffline(rootEvents)
+  const node = tree.children[0]
+
+  assert.equal(node.toolCall, null)
+  assert.equal(node.input.prompt, null)
+  assert.equal(node.input.source, null)
+  assert.equal(node.input.unavailableReason, 'offline-activation-ambiguous')
+  assert.equal(node.output.text, '')
+  assert.equal(node.output.source, null)
+  assert.equal(node.output.diagnostic, 'offline-activation-ambiguous')
+  assert.equal(node.status, 'unknown')
+  assert.equal(node.endedAt, null)
+  assert.deepEqual(node.runs, [])
+
+  const serialized = JSON.stringify(serializeRun(node))
+  assert.ok(!serialized.includes('PROMPT-ONE'))
+  assert.ok(!serialized.includes('PROMPT-TWO'))
+  assert.ok(!serialized.includes('OUTPUT-ONE'))
+  assert.ok(!serialized.includes('OUTPUT-TWO'))
+
+  const enriched = enrichParentEvents(rootEvents, [node])
+  const calls = enriched.filter(event => event.type === 'tool/call')
+  assert.equal(calls[0].audit, undefined)
+  assert.equal(calls[1].audit, undefined)
+  const settlements = enriched.filter(event => event.data?.source?.kind === 'subagent-settled')
+  assert.equal(settlements[0].audit.runId, null)
+  assert.equal(settlements[1].audit.runId, null)
+  assert.equal(settlements[0].audit.uncertainty, 'settlement-run-unresolved')
+  assert.equal(settlements[1].audit.uncertainty, 'settlement-run-unresolved')
+  assert.match(JSON.stringify(enriched), /OUTPUT-ONE/)
+  assert.match(JSON.stringify(enriched), /OUTPUT-TWO/)
+
+  const markdown = renderParentMarkdown(tree, [node], { maxBlock: 0 })
+  assert.match(markdown, /multiple offline settlement notices have no run identifiers/)
+  assert.doesNotMatch(markdown, /\*\*Input\*\*\n\n> PROMPT-ONE/)
+  assert.doesNotMatch(markdown, /\*\*Output\*\*\n\n> OUTPUT-TWO/)
+  assert.match(renderRead(node, 100_000), /multiple offline settlement notices have no run identifiers/)
+})
+
+test('a single offline activation still renders its durable boundary', async () => {
+  const rootEvents = [
+    ev(1, 'tool/call', {
+      callId: 'call-1',
+      name: 'subagent',
+      arguments: JSON.stringify({ prompt: 'ONLY-PROMPT', description: 'One' }),
+    }),
+    ev(2, 'subagent/catalog', { childId, mode: 'continuable', label: 'One', name: 'agent-x', childCreatedAt: 1_020 }),
+    settlement(3, 'completed', 'ONLY-OUTPUT', 1_200),
+  ]
+  const tree = await buildOffline(rootEvents)
+  const node = tree.children[0]
+
+  assert.equal(node.toolCall.callId, 'call-1')
+  assert.equal(node.input.prompt, 'ONLY-PROMPT')
+  assert.equal(node.input.source, 'tool-call')
+  assert.equal(node.input.unavailableReason, null)
+  assert.equal(node.output.text, 'ONLY-OUTPUT')
+  assert.equal(node.output.source, 'settlement')
+  assert.equal(node.status, 'completed')
+  assert.equal(node.endedAt, 1_200)
+  const markdown = renderParentMarkdown(tree, [node], { maxBlock: 0 })
+  assert.match(markdown, /\*\*Input\*\*\n\n> ONLY-PROMPT/)
+  assert.match(markdown, /\*\*Output\*\*\n\n> ONLY-OUTPUT/)
+  assert.doesNotMatch(markdown, /multiple offline settlement notices/)
+})
 
 test('R14/R18: two activations keep separate input, output, settlement and enrichment', async () => {
   const rootEvents = [
