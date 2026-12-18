@@ -11,6 +11,8 @@ import {
   sessionQuery,
 } from './helpers/fixtures.js'
 
+const ROOT_READ_FAILURE = 'cannot audit requested session: session is unavailable or not authorized'
+
 function build(options = {}) {
   const config = resolveConfig({ dataDir: '/tmp/subagent-audit-test' })
   const store = { readAll: async () => options.live ?? [] }
@@ -115,7 +117,10 @@ test('a corrupt root session is a hard error', async () => {
       throw new Error('bad log')
     },
   }
-  await assert.rejects(() => build({ sessionQuery: broken }), /cannot read session/)
+  await assert.rejects(
+    () => build({ sessionQuery: broken }),
+    error => error.message === ROOT_READ_FAILURE,
+  )
 })
 
 test('a caller working directory is mandatory so the tree is always scoped', async () => {
@@ -124,7 +129,61 @@ test('a caller working directory is mandatory so the tree is always scoped', asy
 })
 
 test('a missing sessionQuery service is a model-safe hard error', async () => {
-  await assert.rejects(() => build({ sessionQuery: null }), /cannot read session "root-session": session log service is unavailable/)
+  await assert.rejects(
+    () => build({ sessionQuery: null }),
+    error => error.message === ROOT_READ_FAILURE,
+  )
+})
+
+test('root failure classes share one public error while operator logs retain causes', async () => {
+  const cases = [
+    {
+      name: 'service unavailable',
+      query: null,
+      expectedLog: /session log service is unavailable/,
+    },
+    {
+      name: 'session unreadable',
+      query: { async readSession() { throw new Error('missing root detail') } },
+      expectedLog: /missing root detail/,
+    },
+    {
+      name: 'foreign workspace',
+      query: { async readSession() { return { session: { id: rootId, cwd: sibling }, events: [] } } },
+      expectedLog: /authorization failed: denied/,
+    },
+    {
+      name: 'unresolved workspace',
+      query: { async readSession() { return { session: { id: rootId, cwd: null }, events: [] } } },
+      expectedLog: /authorization failed: unknown/,
+    },
+    {
+      name: 'event limit',
+      query: {
+        async readSession() {
+          return { session: { id: rootId, cwd: work }, events: Array.from({ length: 1_001 }, () => ({})) }
+        },
+      },
+      config: { maxEventsPerSession: 1_000 },
+      expectedLog: /has 1001 events, limit is 1000/,
+    },
+  ]
+
+  for (const entry of cases) {
+    const warnings = []
+    const indexer = createIndexer({
+      getSessionQuery: () => entry.query,
+      config: resolveConfig({ dataDir: '/tmp/subagent-audit-test', ...entry.config }),
+      store: { readAll: async () => [] },
+      logger: { warn: message => warnings.push(message) },
+    })
+    await assert.rejects(
+      () => indexer.buildTree(rootId, { callerCwd: work }),
+      error => error.message === ROOT_READ_FAILURE,
+      entry.name,
+    )
+    assert.match(warnings.join('\n'), entry.expectedLog, entry.name)
+  }
 })
 
 test('catalog-free external live runs are content-free while local recovery respects maxDepth', async () => {

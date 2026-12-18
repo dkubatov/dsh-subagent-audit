@@ -9,6 +9,7 @@ import { createFakeCtx } from './helpers/fake-ctx.js'
 import { work } from './helpers/workspace.js'
 
 const secret = 'SECRET_TOKEN=fixture-value-redacted'
+const ROOT_READ_FAILURE = 'cannot audit requested session: session is unavailable or not authorized'
 
 /** @param {number} seq @param {string} type @param {Record<string, any>} data @param {Record<string, any>} [extra] */
 function ev(seq, type, data, extra = {}) {
@@ -72,28 +73,31 @@ async function setup(t, { map, dataDir, ownCwd, workingCwd, live = [], config = 
   return { tool, exec, directory, cwd, other, storeDir, registry }
 }
 
-test('foreign root sessions fail closed through tree/read/export without host paths', async (t) => {
+test('foreign and missing root sessions share one failure through tree/read/export', async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-security-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const ownCwd = path.join(directory, 'workspace')
   const otherCwd = path.join(directory, 'other')
   await mkdir(ownCwd, { recursive: true })
+  await mkdir(otherCwd, { recursive: true })
   const map = new Map([
     ['own-root', session('own-root', ownCwd, [])],
     ['foreign-root', session('foreign-root', otherCwd, [ev(1, 'session/title', { title: 'Other project' })])],
   ])
   const { tool, exec } = await setup(t, { map, ownCwd })
 
-  for (const args of [
-    { action: 'tree', session_id: 'foreign-root' },
-    { action: 'read', session_id: 'foreign-root', child_id: 'x' },
-    { action: 'export', session_id: 'foreign-root', out_dir: 'exfil' },
-  ]) {
-    await assert.rejects(
-      () => tool.execute(args, exec),
-      error => /outside the caller workspace/.test(error.message) && !error.message.includes(os.homedir()),
-      `${args.action} must fail closed without leaking host paths`,
-    )
+  for (const sessionId of ['foreign-root', 'missing-root']) {
+    for (const args of [
+      { action: 'tree', session_id: sessionId },
+      { action: 'read', session_id: sessionId, child_id: 'x' },
+      { action: 'export', session_id: sessionId, out_dir: 'exfil' },
+    ]) {
+      await assert.rejects(
+        () => tool.execute(args, exec),
+        error => error.message === ROOT_READ_FAILURE && !error.message.includes(os.homedir()),
+        `${sessionId} ${args.action} must fail closed without disclosing the root state`,
+      )
+    }
   }
 })
 
@@ -124,7 +128,10 @@ test('POSIX workspaces that differ by trailing whitespace remain isolated', asyn
       { action: 'read', session_id: 'foreign-root', child_id: 'x' },
       { action: 'export', session_id: 'foreign-root', out_dir: `foreign-${index}` },
     ]) {
-      await assert.rejects(() => tool.execute(args, exec), /outside the caller workspace/)
+      await assert.rejects(
+        () => tool.execute(args, exec),
+        error => error.message === ROOT_READ_FAILURE,
+      )
     }
 
     const ownTree = await tool.execute({ action: 'tree' }, exec)
@@ -363,7 +370,7 @@ test('a corrupted session is reported with a model-safe message and no host path
   await assert.rejects(
     () => tool.execute({ action: 'tree', session_id: 'missing-session' }, exec),
     (error) => {
-      assert.match(error.message, /session log is unavailable/)
+      assert.equal(error.message, ROOT_READ_FAILURE)
       assert.ok(!error.message.includes(os.homedir()))
       return true
     },
@@ -380,7 +387,10 @@ test('underlying read failures are logged in full for the operator', async (t) =
     store: { readAll: async () => [] },
     logger: { warn: message => warnings.push(message) },
   })
-  await assert.rejects(() => indexer.buildTree('root', { callerCwd: work }), /session log is unavailable/)
+  await assert.rejects(
+    () => indexer.buildTree('root', { callerCwd: work }),
+    error => error.message === ROOT_READ_FAILURE,
+  )
   assert.equal(warnings.length, 1)
   assert.match(warnings[0], /\/example\/private\/log\.jsonl/)
 })
@@ -458,7 +468,10 @@ test('R12: a root cwd symlinked outside the workspace is denied canonically', as
   const link = path.join(ownCwd, 'link')
   const map = new Map([['own-root', session('own-root', link, [ev(1, 'assistant/message', { message: { content: [{ type: 'text', text: secret }] } }, { surfaceOp: 'append' })])]])
   const { tool, exec } = await setup(t, { map, ownCwd })
-  await assert.rejects(() => tool.execute({ action: 'tree' }, exec), /outside the caller workspace/)
+  await assert.rejects(
+    () => tool.execute({ action: 'tree' }, exec),
+    error => error.message === ROOT_READ_FAILURE,
+  )
 })
 
 test('R12: a child cwd symlinked outside the workspace is denied canonically', async (t) => {

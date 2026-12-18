@@ -60,10 +60,13 @@ bundle, is refused without changes.
   matches and unresolved/missing cwds are not accepted. Valid pathname
   characters, including whitespace, are preserved before canonicalization so
   distinct filesystem paths cannot alias through trimming. A `session_id` from
-  another workspace is refused; a child listed by the parent but recorded
-  elsewhere is shown without any content (`trace.reason: "unauthorized"`), and
-  its live records are not used. A caller without a resolvable recorded working
-  directory cannot audit anything.
+  another workspace is refused. Missing, unreadable, over-budget, unresolved,
+  and out-of-scope root selections all return the same unavailable or
+  unauthorized error, while the operator log retains the specific cause. A
+  child listed by an authorized parent but recorded elsewhere is still shown
+  without any content (`trace.reason: "unauthorized"`), and its live records are
+  not used. A caller without a resolvable recorded working directory cannot
+  audit anything.
 - Trace authorization is independent of trace availability. A local or
   ambiguous child whose session is unavailable, over budget, or not proven
   authorized never contributes live prompt/output/args/route. An external
@@ -71,8 +74,9 @@ bundle, is refused without changes.
   exact lifecycle start, and unique durable delegation call agree for every
   activation. Missing catalog or ambiguous correlation yields a content-free
   unavailable entry; a local/external mode conflict also fails closed.
-- Session-store failures reach the model as safe codes only; the full error
-  goes to the operator log.
+- Root session failures reach the model through one uniform safe response;
+  specific failure codes remain available only for already-disclosed children,
+  and the full root cause goes to the operator log.
 - The live store and export check permissions before writing sensitive data.
   The main store file must be regular and have one link; on POSIX it must be
   owned by the effective user. An opened file is checked against its expected
