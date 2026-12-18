@@ -24,6 +24,14 @@ and every activation start has a one-to-one exact match with a unique durable
 delegation call. Catalog-free or ambiguously correlated external rows are shown
 as unavailable without provider, route, prompt, output, or activation data.
 
+The reader accepts only lifecycle schema version 1 with a `start` or `end`
+kind, a non-negative integer timestamp, non-empty run, child, and parent
+identifiers, and a boolean locality flag. Syntactically valid objects outside
+that schema are excluded from lifecycle grouping, counted in
+`limits.liveStore.schemaInvalid`, and add the stable `schema-invalid`
+incompleteness reason. Tree, read, and export summaries expose that reason, and
+the export manifest retains both the count and reason.
+
 Correlation uses an `AsyncLocalStorage` frame around `tools/execute`, so
 overlapping asynchronous delegations keep their own input. A start without a
 reliable frame records `input: null`; the plugin does not guess. Records are
@@ -119,8 +127,9 @@ bundle, is refused without changes.
   the audit incomplete without being read in full. The marker is not a
   substitute for operator rotation. Store paths with symlinked ancestors are
   refused, including intentionally linked profile paths.
-- Corrupt or skipped store records and omitted live-only descendants at the
-  depth limit mark the audit incomplete in summaries and manifest.
+- Corrupt, schema-invalid, or otherwise skipped store records and omitted
+  live-only descendants at the depth limit mark the audit incomplete in
+  summaries and manifest.
 - Fork children are parsed from their own event suffix only
   (`inheritedEventCount`); inherited catalog rows do not create children.
 - The traversal is cycle-safe and duplicate-safe.

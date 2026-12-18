@@ -12,7 +12,7 @@ const CHILD = 'r26-child'
 const NESTED = 'r26-nested'
 const SECRET = 'R26_OMITTED_NESTED_CONTENT'
 
-async function scenario({ nested = false, corrupt = false } = {}) {
+async function scenario({ nested = false, corrupt = false, schemaInvalid = false } = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'audit-r26-'))
   const workspace = path.join(dir, 'workspace')
   const dataDir = path.join(dir, 'data')
@@ -28,6 +28,20 @@ async function scenario({ nested = false, corrupt = false } = {}) {
     await store.append({ v: 1, kind: 'start', at: 3, runId: 'nested-run', childId: NESTED,
       parentSessionId: CHILD, provider: 'codex', local: false,
       input: { toolName: 'subagent_codex', toolCallId: 'nested-call', args: { prompt: SECRET } } })
+  }
+  if (schemaInvalid) {
+    const base = { v: 1, kind: 'start', at: 10, runId: 'invalid-run', childId: 'invalid-child',
+      parentSessionId: ROOT, provider: 'spawn', local: true }
+    const invalid = [
+      { ...base, kind: 'unknown' },
+      { ...base, childId: undefined },
+      { ...base, runId: 7 },
+      { ...base, parentSessionId: '' },
+      { ...base, local: 'true' },
+      { ...base, v: 2 },
+      { ...base, at: 'now' },
+    ]
+    for (const record of invalid) await store.append(record)
   }
   if (corrupt) await appendFile(path.join(dataDir, 'runs.jsonl'), '{broken json\n42\n')
   const { ctx, tools, services, dispose } = createFakeCtx()
@@ -83,12 +97,29 @@ test('R26 corrupt store is incomplete without other limits and exposes its reaso
   }
 })
 
+test('schema-invalid lifecycle objects mark every public audit action incomplete', async () => {
+  const result = await scenario({ schemaInvalid: true })
+  const limits = result.manifest.limits
+  assert.equal(limits.liveStore.corrupt, 0)
+  assert.equal(limits.liveStore.schemaInvalid, 7)
+  assert.equal(limits.liveStoreTruncated, true)
+  assert.deepEqual(limits.liveStore.reasons, ['schema-invalid'])
+  for (const [name, text] of Object.entries({ tree: result.tree, read: result.read, summary: result.summary })) {
+    assert.match(text, /schema-invalid/i, `${name} must identify schema-invalid lifecycle evidence`)
+    assert.match(text, /incomplete/i, `${name} must signal incomplete audit`)
+  }
+  assert.match(result.read, /ordinary child trace/)
+  assert.match(result.runs, /ordinary prompt/)
+  assert.doesNotMatch(result.runs, /invalid-child/)
+})
+
 test('R26 ordinary audit remains complete and usable', async () => {
   const result = await scenario()
   assert.equal(result.manifest.limits.depthTruncated, false)
   assert.equal(result.manifest.limits.runsTruncated, false)
   assert.equal(result.manifest.limits.liveStoreTruncated, false)
   assert.equal(result.manifest.limits.liveStore.corrupt, 0)
+  assert.equal(result.manifest.limits.liveStore.schemaInvalid, 0)
   assert.deepEqual(result.manifest.limits.liveStore.reasons, [])
   assert.match(result.tree, /r26-child/)
   assert.match(result.read, /ordinary child trace/)

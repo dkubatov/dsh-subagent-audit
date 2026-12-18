@@ -213,6 +213,9 @@ test('catalog-free external live runs are content-free while local recovery resp
   assert.equal(ghost.runId, null)
   assert.deepEqual(ghost.runs, [])
   assert.ok(!tree.children.some(child => child.id === 'other-parent-child'))
+  assert.equal(tree.limits.liveStore.schemaInvalid, 1)
+  assert.equal(tree.limits.liveStoreTruncated, true)
+  assert.deepEqual(tree.limits.liveStore.reasons, ['schema-invalid'])
   assert.deepEqual(tree.counts, { runs: 3, native: 1, external: 1, untraced: 1, activations: 1 })
 
   // A live toolCallId that matches nothing falls back to the heuristic match.
