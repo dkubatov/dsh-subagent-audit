@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { chmod, link, mkdtemp, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { JsonlStore } from '../lib/store.js'
+import { isLifecycleRecord, JsonlStore } from '../lib/store.js'
 
 test('reads well-formed records and skips corrupt lines', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-'))
@@ -19,6 +19,36 @@ test('reads well-formed records and skips corrupt lines', async () => {
     assert.deepEqual(result.reasons, ['corrupt'])
     assert.equal(warnings.length, 1)
     assert.match(warnings[0], /skipped 1 corrupt audit record/)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('lifecycle validation counts schema-invalid objects without dropping valid records', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-'))
+  try {
+    const validStart = { v: 1, kind: 'start', at: 1, runId: 'run-1', childId: 'child-1', parentSessionId: 'parent', local: true }
+    const validEnd = { v: 1, kind: 'end', at: 2, runId: 'run-1', childId: 'child-1', parentSessionId: 'parent', local: true }
+    const invalid = [
+      { ...validStart, kind: 'unknown' },
+      { ...validStart, childId: undefined },
+      { ...validStart, runId: 7 },
+      { ...validStart, parentSessionId: '' },
+      { ...validStart, local: 'true' },
+      { ...validStart, v: 2 },
+      { ...validStart, at: 'now' },
+    ]
+    const lines = [validStart, ...invalid, validEnd].map(value => JSON.stringify(value)).join('\n')
+    await writeFile(path.join(directory, 'runs.jsonl'), `${lines}\n`, 'utf8')
+    const warnings = []
+    const store = new JsonlStore(directory, 'runs.jsonl', { warn: message => warnings.push(message) })
+    const result = await store.read({ validateRecord: isLifecycleRecord })
+    assert.deepEqual(result.records, [validStart, validEnd])
+    assert.equal(result.corrupt, 0)
+    assert.equal(result.schemaInvalid, invalid.length)
+    assert.equal(result.truncated, true)
+    assert.deepEqual(result.reasons, ['schema-invalid'])
+    assert.match(warnings[0], /skipped 7 schema-invalid audit record/)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
