@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  asDateMilliseconds,
   asFiniteNumber,
   asString,
   contentArray,
@@ -31,6 +32,12 @@ test('type guards accept only the documented shapes', () => {
   assert.equal(asFiniteNumber(1.5), 1.5)
   assert.equal(asFiniteNumber(Number.NaN), undefined)
   assert.equal(asFiniteNumber('1'), undefined)
+  assert.equal(asDateMilliseconds(8.64e15), 8.64e15)
+  assert.equal(asDateMilliseconds(-8.64e15), -8.64e15)
+  assert.equal(asDateMilliseconds(8.64e15 + 1), undefined)
+  assert.equal(asDateMilliseconds(-8.64e15 - 1), undefined)
+  assert.equal(asDateMilliseconds(1e300), undefined)
+  assert.equal(asDateMilliseconds(-1e300), undefined)
   assert.equal(safeJsonParse('{"a":1}').a, 1)
   assert.equal(safeJsonParse('{bad'), undefined)
 })
@@ -87,6 +94,10 @@ test('quote prefixes every line and oneLine collapses whitespace', () => {
 
 test('formatTime, errorMessage, safeFilePart and isSubagentToolName', () => {
   assert.equal(formatTime(0), '1970-01-01T00:00:00.000Z')
+  assert.equal(formatTime(8.64e15), '+275760-09-13T00:00:00.000Z')
+  assert.equal(formatTime(-8.64e15), '-271821-04-20T00:00:00.000Z')
+  assert.equal(formatTime(1e300), 'unknown')
+  assert.equal(formatTime(-1e300), 'unknown')
   assert.equal(formatTime('x'), 'unknown')
   assert.equal(errorMessage(new Error('boom')), 'boom')
   assert.equal(errorMessage('plain'), 'plain')

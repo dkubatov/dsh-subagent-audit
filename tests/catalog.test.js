@@ -22,6 +22,15 @@ test('parseCatalog keeps the latest fact per child in first-seen order', () => {
   assert.equal(rows[1].childId, 'b')
 })
 
+test('parseCatalog rejects timestamps outside the Date range', () => {
+  const rows = parseCatalog([
+    { time: 42, type: 'subagent/catalog', data: { childId: 'fallback', childCreatedAt: 1e300 } },
+    { time: -1e300, type: 'subagent/catalog', data: { childId: 'unknown', childCreatedAt: -1e300 } },
+  ])
+  assert.equal(rows[0].createdAt, 42)
+  assert.equal(rows[1].createdAt, null)
+})
+
 test('settlementText extracts only the closing message', () => {
   const content = [
     { type: 'text', text: 'Background subagent agent-1 finished.' },

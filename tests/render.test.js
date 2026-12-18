@@ -190,6 +190,9 @@ test('renderChildMarkdown renders the trace and marks inherited prefixes', async
   const empty = renderChildMarkdown({ id: 'c', label: null, trace: {}, session: null })
   assert.match(empty, /# Subagent c\n/)
   assert.match(empty, /- Created: unknown/)
+
+  const invalidTime = renderChildMarkdown({ ...native, createdAt: 1e300 })
+  assert.match(invalidTime, /- Created: unknown/)
 })
 
 test('renderRead truncates on a line boundary and renders external boundaries', async () => {
