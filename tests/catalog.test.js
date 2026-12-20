@@ -195,6 +195,15 @@ test('correlation indexes named candidates before spending the comparison budget
   assert.equal(result.truncated, false)
 })
 
+test('correlation scans all calls when no name, label or nearby time bucket matches', async () => {
+  const result = await matchCatalogsToCalls({
+    catalogs: [{ childId: 'far', name: null, label: null, seq: 100_000, time: 0 }],
+    calls: [{ callId: 'distant', args: {}, seq: 0, time: 50_000 }],
+  })
+  assert.equal(result.matches.get('far').call.callId, 'distant')
+  assert.equal(result.matches.get('far').confidence, 'heuristic')
+})
+
 test('indexed correlation preserves original call order when scores tie', async () => {
   const catalogs = [{ childId: 'a', name: 'same', label: null, seq: 10, time: 1_000 }]
   const calls = [

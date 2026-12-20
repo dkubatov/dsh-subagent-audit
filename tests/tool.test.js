@@ -70,6 +70,19 @@ test('registers the tool and serves tree/read/export actions', async () => {
   }
 })
 
+test('tool output renderer converts strings and non-strings safely', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-tool-'))
+  try {
+    const { tool, dispose } = await setup(directory)
+    assert.deepEqual(tool.output.render({}, 'text'), [{ type: 'text', text: 'text' }])
+    assert.deepEqual(tool.output.render({}, 42), [{ type: 'text', text: '42' }])
+    assert.deepEqual(tool.output.render({}, undefined), [{ type: 'text', text: '' }])
+    dispose()
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test('rejects an unknown action and a missing child', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-tool-'))
   try {
@@ -99,7 +112,7 @@ test('read resolves a child by id, name or label and clamps max_chars', async ()
   try {
     const { tool, exec, dispose } = await setup(directory)
     const expected = await tool.execute({ action: 'read', name: 'agent-1' }, exec)
-    for (const selector of [{ child_id: nativeChildId }, { name: 'agent-1' }, { name: 'Research task' }]) {
+    for (const selector of [{ child_id: nativeChildId }, { child_id: 'agent-1' }, { name: 'agent-1' }, { name: 'Research task' }]) {
       assert.equal(await tool.execute({ action: 'read', ...selector, max_chars: 1 }, exec), expected, 'the lower clamp still holds the whole fixture transcript')
     }
     assert.equal(await tool.execute({ action: 'read', name: 'agent-1', max_chars: 10_000_000 }, exec), expected)
