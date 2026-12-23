@@ -1,7 +1,7 @@
 {
   "name": "dsh-subagent-audit",
-  "version": "0.1.0",
-  "description": "Host-only DSH plugin: records subagent runs and exports chat logs enriched with native traces and external-agent boundaries.",
+  "version": "0.1.1",
+  "description": "DeepSeek Harness (DSH) subagent audit plugin: session tree, run correlation, native traces, external-agent boundaries, and secure JSONL/Markdown export.",
   "license": "MIT",
   "author": "dkubatov",
   "repository": {
@@ -14,10 +14,25 @@
   },
   "keywords": [
     "deepseek-harness",
+    "deepseek",
     "dsh",
-    "plugin",
+    "dsh-plugin",
+    "dsh-subagent-audit",
     "subagent",
-    "audit"
+    "subagent-audit",
+    "agent-observability",
+    "agent-tracing",
+    "trace",
+    "observability",
+    "session-tree",
+    "audit-log",
+    "chat-export",
+    "audit",
+    "security",
+    "ai-agent-audit",
+    "run-history",
+    "logging",
+    "plugin"
   ],
   "type": "module",
   "main": "index.js",

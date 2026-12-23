@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Subagent audit",
-    "description": "Records subagent runs and exports chat logs enriched with native traces and external-agent boundaries.",
+    "description": "Audit DeepSeek Harness subagents: session tree, run correlation, native traces, external-agent boundaries, and secure JSONL/Markdown export.",
     "detail": "docs/DETAIL.md"
   }
 }
