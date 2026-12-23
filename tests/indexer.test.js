@@ -158,6 +158,16 @@ test('root failure classes share one public error while operator logs retain cau
       expectedLog: /authorization failed: unknown/,
     },
     {
+      name: 'header budget',
+      query: {
+        async readSession() {
+          return { session: { id: rootId, cwd: work, extra: 'x'.repeat(5_000) }, events: [] }
+        },
+      },
+      config: { maxFieldBytes: 4 * 1024 },
+      expectedLog: /header exceeds the configured byte limits/,
+    },
+    {
       name: 'event limit',
       query: {
         async readSession() {
@@ -750,4 +760,33 @@ test('R19: a degraded live store is visible to the model and manifest limits', a
   assert.equal(tree.limits.liveStoreDegraded.reason, 'store-full')
   const { renderTree } = await import('../lib/render.js')
   assert.match(renderTree(tree), /Live store is degraded: store-full/)
+})
+
+test('option maxDepth zero reports truncation before traversing children', async () => {
+  const config = resolveConfig({ dataDir: '/example/state' })
+  const indexer = createIndexer({
+    getSessionQuery: () => sessionQuery(),
+    config,
+    store: { readAll: async () => [] },
+    logger: { warn() {} },
+  })
+  const tree = await indexer.buildTree(rootId, { callerCwd: work, maxDepth: 0 })
+  assert.deepEqual(tree.children, [])
+  assert.equal(tree.limits.depthTruncated, true)
+})
+
+test('a failing live store is surfaced as read-failed instead of a complete audit', async () => {
+  const warnings = []
+  const config = resolveConfig({ dataDir: '/example/state' })
+  const indexer = createIndexer({
+    getSessionQuery: () => sessionQuery(),
+    config,
+    store: { async read() { throw new Error('store read exploded') } },
+    logger: { warn: message => warnings.push(message) },
+  })
+  const tree = await indexer.buildTree(rootId, { callerCwd: work })
+  assert.equal(tree.limits.liveStoreTruncated, true)
+  assert.deepEqual(tree.limits.liveStore.reasons, ['read-failed'])
+  assert.deepEqual(tree.limits.liveStoreDegraded, { reason: 'read-failed', at: null })
+  assert.ok(warnings.some(message => /cannot read the live store: store read exploded/.test(message)))
 })

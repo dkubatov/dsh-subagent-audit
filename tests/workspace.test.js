@@ -1,7 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtemp, mkdir, realpath, rm, symlink } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import {
+  authorizeCwd,
+  canonicalCwd,
   isAbsolutePath,
+  isRealPathWithin,
   isWithinWorkspace,
   normalizeCwd,
   safeRelativeDirectory,
@@ -43,4 +49,37 @@ test('safeRelativeDirectory rejects absolute and traversing export paths', () =>
   assert.equal(safeRelativeDirectory('../x'), undefined)
   assert.equal(safeRelativeDirectory('a/../b'), undefined)
   assert.equal(safeRelativeDirectory('a\0b'), undefined)
+})
+
+test('canonical authorization and real-path containment fail closed', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'audit-workspace-'))
+  const root = path.join(directory, 'root')
+  const child = path.join(root, 'child')
+  const sibling = path.join(directory, 'sibling')
+  const outside = path.join(directory, 'outside')
+  try {
+    await mkdir(child, { recursive: true })
+    await mkdir(sibling)
+    await mkdir(outside)
+    const rootReal = await realpath(root)
+    assert.equal(await canonicalCwd(root), rootReal)
+    assert.equal(await canonicalCwd('relative'), undefined)
+    assert.equal(await canonicalCwd(path.join(root, 'missing')), undefined)
+    assert.equal(await authorizeCwd(undefined, root), 'unknown')
+    assert.equal(await authorizeCwd('', root), 'unknown')
+    assert.equal(await authorizeCwd(rootReal, child), 'authorized')
+    assert.equal(await authorizeCwd(rootReal, sibling), 'denied')
+    assert.equal(await isRealPathWithin(root, child), true)
+    assert.equal(await isRealPathWithin(root, sibling), false)
+    assert.equal(await isRealPathWithin(undefined, child), false)
+    assert.equal(await isRealPathWithin(path.join(directory, 'missing-root'), child), false)
+    assert.equal(await isRealPathWithin(root, path.join(root, 'missing-target')), true)
+    assert.equal(await isRealPathWithin(root, path.join(sibling, 'missing-target')), false)
+    if (process.platform !== 'win32') {
+      await symlink(outside, path.join(root, 'escape'))
+      assert.equal(await isRealPathWithin(root, path.join(root, 'escape')), false)
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })

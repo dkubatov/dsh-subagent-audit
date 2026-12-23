@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { chmod, link, mkdtemp, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -415,5 +417,181 @@ test('R20: a symlinked store file or directory is refused', async () => {
   } finally {
     await rm(directory, { recursive: true, force: true })
     await rm(outside, { recursive: true, force: true })
+  }
+})
+
+test('append reports serialization exceptions and post-inspection size changes', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-'))
+  try {
+    const revoked = Proxy.revocable({}, {})
+    revoked.revoke()
+    const warnings = []
+    const inspecting = new JsonlStore(directory, 'inspect.jsonl', { warn: message => warnings.push(message) })
+    await inspecting.append(revoked.proxy)
+    assert.equal(inspecting.degraded.reason, 'serialize-failed')
+    assert.ok(warnings.some(message => /cannot inspect audit record/.test(message)))
+
+    let reads = 0
+    const throwing = {}
+    Object.defineProperty(throwing, 'payload', {
+      enumerable: true,
+      get() {
+        reads += 1
+        if (reads > 1) throw new Error('serialization exploded')
+        return 'small'
+      },
+    })
+    const serializing = new JsonlStore(directory, 'serialize.jsonl', { warn: message => warnings.push(message) }, { maxRecordBytes: 64 })
+    await serializing.append(throwing)
+    assert.equal(serializing.degraded.reason, 'serialize-failed')
+    assert.ok(warnings.some(message => /cannot serialize audit record/.test(message)))
+
+    let growReads = 0
+    const growing = {}
+    Object.defineProperty(growing, 'payload', {
+      enumerable: true,
+      get() {
+        growReads += 1
+        return growReads === 1 ? 'small' : 'x'.repeat(100)
+      },
+    })
+    const oversized = new JsonlStore(directory, 'oversized.jsonl', { warn: message => warnings.push(message) }, { maxRecordBytes: 64 })
+    await oversized.append(growing)
+    assert.equal(oversized.degraded.reason, 'record-too-large')
+    assert.ok(warnings.some(message => /exceeds 64 bytes/.test(message)))
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('store permission enforcement rejects chmod failures and permissive directories', async () => {
+  if (process.platform === 'win32') return
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-'))
+  const originalChmod = fs.chmod
+  try {
+    const denied = []
+    const store = new JsonlStore(directory, 'runs.jsonl', { warn: message => denied.push(message) })
+    fs.chmod = async () => { throw new Error('chmod denied') }
+    syncBuiltinESMExports()
+    await store.append({ ok: true })
+    assert.equal(store.degraded.reason, 'write-failed')
+    assert.ok(denied.some(message => /chmod denied|cannot persist degraded-store marker/.test(message)))
+
+    const second = new JsonlStore(directory, 'runs.jsonl', { warn() {} })
+    await originalChmod(directory, 0o755)
+    fs.chmod = async () => {}
+    syncBuiltinESMExports()
+    await second.append({ still: 'not-written' })
+    assert.equal(second.degraded.reason, 'write-failed')
+    let stored = false
+    try {
+      await fs.stat(path.join(directory, 'runs.jsonl'))
+      stored = true
+    } catch {}
+    assert.equal(stored, false, 'neither append nor marker may be written through unsafe permissions')
+  } finally {
+    fs.chmod = originalChmod
+    syncBuiltinESMExports()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('marker reads reject invalid content and unreadable files', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-'))
+  try {
+    const marker = path.join(directory, 'runs.jsonl.degraded')
+    const store = new JsonlStore(directory, 'runs.jsonl', { warn() {} })
+    await writeFile(marker, '{bad', { mode: 0o600 })
+    assert.deepEqual(await store.readDegraded(), { reason: 'marker-invalid', at: null })
+    if (process.platform !== 'win32' && typeof process.geteuid === 'function' && process.geteuid() !== 0) {
+      await chmod(marker, 0o000)
+      assert.deepEqual(await store.readDegraded(), { reason: 'marker-unreadable', at: null })
+      await chmod(marker, 0o600)
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('marker reads reject identity changes before and after opening', async () => {
+  if (process.platform === 'win32') return
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-marker-race-'))
+  const marker = path.join(directory, 'runs.jsonl.degraded')
+  const other = path.join(directory, 'other.degraded')
+  const originalOpen = fs.open
+  const originalLstat = fs.lstat
+  try {
+    await writeFile(marker, '{"reason":"store-full","at":1}\n', { mode: 0o600 })
+    await writeFile(other, '{"reason":"store-full","at":2}\n', { mode: 0o600 })
+    const store = new JsonlStore(directory, 'runs.jsonl', { warn() {} })
+
+    fs.open = async function (file, ...args) {
+      if (file === marker) return originalOpen.call(this, other, ...args)
+      return originalOpen.call(this, file, ...args)
+    }
+    syncBuiltinESMExports()
+    assert.deepEqual(await store.readDegraded(), { reason: 'marker-untrusted', at: null })
+
+    let lstatCalls = 0
+    fs.lstat = async function (file, ...args) {
+      if (file === marker) {
+        lstatCalls += 1
+        if (lstatCalls === 2) return originalLstat.call(this, other, ...args)
+      }
+      return originalLstat.call(this, file, ...args)
+    }
+    fs.open = originalOpen
+    syncBuiltinESMExports()
+    assert.deepEqual(await store.readDegraded(), { reason: 'marker-untrusted', at: null })
+
+    fs.lstat = originalLstat
+    for (const mode of ['identity', 'size']) {
+      let statCalls = 0
+      fs.open = async function (file, ...args) {
+        const handle = await originalOpen.call(this, file, ...args)
+        if (file !== marker) return handle
+        return {
+          async stat(options) {
+            statCalls += 1
+            const info = await handle.stat(options)
+            if (statCalls !== 2) return info
+            return new Proxy(info, {
+              get(target, property) {
+                if (mode === 'identity' && property === 'ino') return target.ino + 1n
+                if (mode === 'size' && property === 'size') return target.size + 1n
+                return Reflect.get(target, property)
+              },
+            })
+          },
+          read: (...args) => handle.read(...args),
+          close: () => handle.close(),
+        }
+      }
+      syncBuiltinESMExports()
+      assert.deepEqual(await store.readDegraded(), {
+        reason: mode === 'identity' ? 'marker-untrusted' : 'marker-invalid',
+        at: null,
+      })
+      fs.open = originalOpen
+      syncBuiltinESMExports()
+    }
+  } finally {
+    fs.open = originalOpen
+    fs.lstat = originalLstat
+    syncBuiltinESMExports()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('an existing zero-byte store is a complete empty read', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'subagent-audit-store-'))
+  try {
+    await writeFile(path.join(directory, 'runs.jsonl'), '', { mode: 0o600 })
+    const store = new JsonlStore(directory, 'runs.jsonl', { warn() {} })
+    assert.deepEqual(await store.read(), {
+      records: [], corrupt: 0, schemaInvalid: 0, truncated: false, bytesRead: 0, reasons: [], degraded: null,
+    })
+  } finally {
+    await rm(directory, { recursive: true, force: true })
   }
 })

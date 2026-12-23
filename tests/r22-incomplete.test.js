@@ -27,8 +27,8 @@ async function build(live, parentEvents = events) {
 
 test('R22: incomplete external live history is blocked from durable and live content', async () => {
   const live = [
-    { kind: 'start', runId: 'new-run', childId: child, parentSessionId: parent, local: false, provider: 'codex', at: 100, input: null },
-    { kind: 'end', runId: 'new-run', childId: child, parentSessionId: parent, local: false, provider: 'codex', at: 200, stopReason: 'completed', output: [] },
+    { v: 1, kind: 'start', runId: 'new-run', childId: child, parentSessionId: parent, local: false, provider: 'codex', at: 100, input: null },
+    { v: 1, kind: 'end', runId: 'new-run', childId: child, parentSessionId: parent, local: false, provider: 'codex', at: 200, stopReason: 'completed', output: [] },
   ]
   const tree = await build(live)
   const run = tree.children[0]
@@ -56,8 +56,8 @@ test('R22: duplicate durable call IDs cannot provide input to an exact live fram
     { seq: 3, time: 30, type: 'subagent/catalog', data: { childId: child, mode: 'external' } },
   ]
   const live = [
-    { kind: 'start', runId: 'new-run', childId: child, parentSessionId: parent, local: false, provider: 'codex', at: 100, input: { toolCallId: 'dup', correlation: 'exact', args: {} } },
-    { kind: 'end', runId: 'new-run', childId: child, parentSessionId: parent, local: false, provider: 'codex', at: 200, stopReason: 'completed', output: [] },
+    { v: 1, kind: 'start', runId: 'new-run', childId: child, parentSessionId: parent, local: false, provider: 'codex', at: 100, input: { toolCallId: 'dup', correlation: 'exact', args: {} } },
+    { v: 1, kind: 'end', runId: 'new-run', childId: child, parentSessionId: parent, local: false, provider: 'codex', at: 200, stopReason: 'completed', output: [] },
   ]
   const tree = await build(live, duplicateEvents)
   assert.equal(tree.children[0].status, 'unavailable')
@@ -76,8 +76,8 @@ test('R22: one durable call cannot authorize two external lifecycle starts', asy
     { seq: 3, time: 30, type: 'subagent/catalog', data: { childId: 'child-b', mode: 'external' } },
   ]
   const live = ['child-a', 'child-b'].flatMap((childId, index) => [
-    { kind: 'start', runId: `run-${index}`, childId, parentSessionId: parent, local: false, provider: 'codex', at: 100 + index, input: { toolCallId: 'shared', correlation: 'exact', args: { prompt: sharedPrompt } } },
-    { kind: 'end', runId: `run-${index}`, childId, parentSessionId: parent, local: false, provider: 'codex', at: 200 + index, stopReason: 'completed', output: [{ type: 'text', text: sharedOutput }] },
+    { v: 1, kind: 'start', runId: `run-${index}`, childId, parentSessionId: parent, local: false, provider: 'codex', at: 100 + index, input: { toolCallId: 'shared', correlation: 'exact', args: { prompt: sharedPrompt } } },
+    { v: 1, kind: 'end', runId: `run-${index}`, childId, parentSessionId: parent, local: false, provider: 'codex', at: 200 + index, stopReason: 'completed', output: [{ type: 'text', text: sharedOutput }] },
   ])
 
   const tree = await build(live, parentEvents)

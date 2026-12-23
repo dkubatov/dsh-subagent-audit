@@ -83,6 +83,29 @@ test('JSON budgets reject fields and totals before serialization', () => {
   assert.equal(measureJsonValue({ toJSON() { return 'x' } }, { maxBytes: 100 }).reason, 'unsupported')
 })
 
+test('JSON budgets account for escapes, Unicode, depth, cycles and unsupported values', () => {
+  const samples = ['\u0001', 'é', '€', '😀', '\ud800', 'plain']
+  for (const sample of samples) {
+    const result = measureJsonValue({ sample }, { maxBytes: 1_000, maxStringBytes: 100 })
+    assert.equal(result.ok, true)
+    assert.equal(result.bytes, Buffer.byteLength(JSON.stringify({ sample })))
+  }
+  assert.equal(measureJsonValue('é', { maxBytes: 100, maxStringBytes: 1 }).reason, 'field-limit')
+  assert.equal(measureJsonValue('€', { maxBytes: 100, maxStringBytes: 2 }).reason, 'field-limit')
+  assert.equal(measureJsonValue({ a: 1, b: 2 }, { maxBytes: 100, maxNodes: 1 }).reason, 'node-limit')
+  assert.equal(measureJsonValue({ a: { b: { c: 1 } } }, { maxBytes: 100, maxDepth: 1 }).reason, 'depth-limit')
+  const circular = {}
+  circular.self = circular
+  assert.equal(measureJsonValue(circular, { maxBytes: 100 }).reason, 'circular')
+  assert.equal(measureJsonValue(undefined, { maxBytes: 100 }).reason, 'unsupported')
+  assert.equal(measureJsonValue(() => {}, { maxBytes: 100 }).reason, 'unsupported')
+  assert.equal(measureJsonValue(1n, { maxBytes: 100 }).reason, 'unsupported')
+  assert.equal(measureJsonValue(Object.create({ inherited: true }), { maxBytes: 100 }).reason, 'unsupported')
+  assert.equal(measureJsonValue(new Date(0), { maxBytes: 100 }).reason, 'unsupported')
+  assert.equal(measureJsonValue([undefined, () => {}, Symbol('x')], { maxBytes: 100 }).ok, true)
+  assert.equal(measureJsonValue(Object.assign(Object.create(null), { ok: true }), { maxBytes: 100 }).ok, true)
+})
+
 test('quote prefixes every line and oneLine collapses whitespace', () => {
   assert.equal(quote('a\nb'), '> a\n> b')
   assert.equal(quote(''), '>')

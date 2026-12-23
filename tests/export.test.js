@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -121,7 +121,7 @@ test('R25: cleanup preserves a substituted file and removes owned siblings', asy
     const target = path.join(directory, 'out')
     const signal = { throwIfAborted() {
       const file = path.join(target, 'parent.raw.jsonl')
-      if (existsSync(file)) {
+      if (existsSync(file) && statSync(file).size > 0) {
         renameSync(file, path.join(directory, 'original-raw'))
         writeFileSync(file, 'foreign')
         throw new Error('synthetic interruption')
@@ -275,6 +275,14 @@ test('export rejects an oversized JSON record before serializing later propertie
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+test('resolveExportDir falls back to the lexical root when the workspace is missing', async () => {
+  const missing = path.join(os.tmpdir(), `audit-missing-root-${Date.now()}`)
+  await assert.rejects(
+    () => resolveExportDir(missing, 'bundle', resolveConfig({ dataDir: os.tmpdir() })),
+    /out_dir parent must already exist inside the working directory/,
+  )
 })
 
 test('resolveExportDir requires a new directory inside cwd and rejects absolute paths', async () => {

@@ -255,6 +255,47 @@ test('renderRead truncates on a line boundary and renders external boundaries', 
   assert.equal(native.id, nativeChildId)
 })
 
+test('renders cycle and duplicate markers and every activation variant', () => {
+  for (const reason of ['cycle', 'duplicate']) {
+    const blocked = renderRunInline({ id: 'blocked', name: 'blocked', trace: { available: false, reason }, status: 'unavailable' })
+    assert.match(blocked, new RegExp(`Trace: unavailable \\(${reason}\\)`))
+    assert.match(blocked, /child would repeat or cycle/)
+  }
+
+  const multi = renderRunInline({
+    id: 'multi', name: 'multi', label: 'Multi', mode: 'continuable', provider: 'spawn', status: 'completed',
+    trace: { available: false, reason: 'external-provider' },
+    runs: [
+      { runId: 'r1', status: 'completed', input: { args: { prompt: 'ONE', model: 'm1' } }, output: { text: 'OUT-ONE' } },
+      { runId: 'r2', status: 'error', input: { args: { prompt: 'TWO', model: 'm2' } }, output: { text: 'OUT-TWO' } },
+    ],
+  })
+  assert.match(multi, /activation 1\/2/)
+  assert.match(multi, /activation 2\/2/)
+  assert.match(multi, /ONE/)
+  assert.match(multi, /OUT-TWO/)
+
+  const traced = renderRunInline({
+    id: 'traced', name: 'traced', label: null, mode: 'one-shot', provider: 'spawn', status: 'completed',
+    trace: { available: true, chatPath: 'subagents/traced.chat.md', rawPath: 'subagents/traced.raw.jsonl' },
+    runs: [{
+      runId: 'r1', status: 'completed', provider: 'spawn',
+      input: { args: { prompt: 'activation prompt' } },
+      output: { text: 'activation output' },
+    }],
+  }, { activation: { runId: 'r1', status: 'completed', provider: 'spawn', input: { args: { prompt: 'activation prompt' } }, output: { text: 'activation output' } } })
+  assert.match(traced, /activation prompt/)
+  assert.match(traced, /\*\*Trace:\*\* \[chat\]\(subagents\/traced\.chat\.md\) · \[raw\]\(subagents\/traced\.raw\.jsonl\)/)
+
+  const ambiguous = renderExternalBoundary({
+    id: 'ambiguous', mode: 'external', provider: 'codex', status: 'completed',
+    input: { prompt: 'p', unavailableReason: 'offline-activation-ambiguous' },
+    output: { text: 'o' },
+    trace: { available: false, reason: 'external-provider' },
+  })
+  assert.match(ambiguous, /multiple offline settlement notices have no run identifiers/)
+})
+
 test('R5: requested models are labelled instead of presented as resolved', () => {
   const text = renderRunInline({
     id: 'c', name: 'c', mode: 'external', provider: 'codex',

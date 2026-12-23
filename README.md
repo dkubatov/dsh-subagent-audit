@@ -32,10 +32,11 @@ subagent_audit action=export out_dir=audit/run-1
 
 ```bash
 npm test
+npm run coverage
 npm run check
 ```
 
-`npm test` запускает тестовый набор. `npm run check` проверяет синтаксис JS/MJS-файлов. Поддерживаемый безопасный экспорт использует Linux `/proc/self/fd`; Windows-прогон не выполнялся.
+`npm test` запускает тестовый набор. `npm run coverage` запускает его с встроенным V8-покрытием и проверяет пороги для production-файлов (`index.js`, `lib/**`; тестовые helpers исключены): не менее 99% строк, 93% ветвей и 100% функций. `npm run check` проверяет синтаксис JS/MJS-файлов. Поддерживаемый безопасный экспорт использует Linux `/proc/self/fd`; Windows-прогон не выполнялся.
 
 ## Безопасность
 
