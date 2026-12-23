@@ -42,6 +42,12 @@ Published npm package: [`dsh-subagent-audit`](https://www.npmjs.com/package/dsh-
 
 Install it through DSH Plugin Manager using the bundle target `dsh-subagent-audit`, or install a local checkout with **Plugins → Add plugin** and select the repository directory. Installing changes the DSH profile and requires user permission.
 
+## Compatibility
+
+The published `0.1.1` package is paired with DSH `0.2.2-rc.5`. Branch `next` carries the unpublished `0.1.2-rc.1` candidate for DSH `0.3.0-rc.5`; the candidate requires Node.js `^24.22.3 || >=26.13.1`. See [COMPATIBILITY.md](COMPATIBILITY.md) for channel and verification status. The candidate is not published.
+
+Check upstream npm dist-tags with `npm run check:upstream` (or `node tools/check-upstream-releases.mjs --json`). Exit codes are `0` for no drift, `1` for tracked tag drift, and `2` for invalid input or registry failure. Add `--report <path>` to write a Markdown report. The watcher detects release metadata changes; it does not prove plugin compatibility or update the matrix automatically.
+
 ## Usage
 
 After activation, the model receives the `subagent_audit` tool:
@@ -87,7 +93,7 @@ See [docs/DETAIL.md](docs/DETAIL.md) for the full data model and [SECURITY.md](S
 - Live recording is enabled by default and stores lifecycle metadata under the plugin data directory.
 - Bounded processing can omit content when configured limits are reached; the result is marked incomplete rather than reported as a complete audit.
 - Windows ACL behavior is not verified. On Linux, secure export needs `/proc/self/fd`.
-- The plugin was smoke-tested in a DSH web profile on a saved session; full isolated integration testing remains recommended.
+- The published plugin was smoke-tested in a DSH web profile on a saved session. The unpublished `0.1.2-rc.1` candidate was installed and booted in an isolated DSH `0.3.0-rc.5` profile on Node `24.22.3`; no live-model request was made.
 
 ## Verification
 
@@ -159,6 +165,12 @@ MIT — see [LICENSE](LICENSE).
 
 Установите его через Plugin Manager DSH с target `dsh-subagent-audit` или укажите локальный каталог репозитория через **Plugins → Add plugin**. Установка меняет профиль DSH и требует разрешения пользователя.
 
+## Совместимость
+
+Опубликованный пакет `0.1.1` сопоставлен с DSH `0.2.2-rc.5`. Ветка `next` содержит неопубликованный кандидат `0.1.2-rc.1` для DSH `0.3.0-rc.5`; кандидату нужен Node.js `^24.22.3 || >=26.13.1`. Каналы и статус проверок описаны в [COMPATIBILITY.md](COMPATIBILITY.md). Кандидат не опубликован.
+
+Проверить npm dist-tags upstream можно командой `npm run check:upstream` (или `node tools/check-upstream-releases.mjs --json`). Коды завершения: `0` — drift нет, `1` — изменился отслеживаемый tag, `2` — ошибка входных данных или реестра. `--report <путь>` сохраняет Markdown-отчёт. Проверка замечает изменения метаданных релиза, но не доказывает совместимость плагина и не обновляет матрицу автоматически.
+
 ## Использование
 
 После активации модель получает инструмент `subagent_audit`:
@@ -204,7 +216,7 @@ subagents/<childId>.chat.md     # только нативный ребёнок
 - Live-запись включена по умолчанию и сохраняет lifecycle-metadata в каталоге данных плагина.
 - При достижении лимитов часть данных может быть пропущена; результат помечается как неполный, а не выдаётся за полный аудит.
 - Windows ACL не проверялся. На Linux безопасный экспорт требует `/proc/self/fd`.
-- Плагин smoke-проверен в web-профиле DSH на сохранённой сессии; полноценное изолированное интеграционное тестирование рекомендуется отдельно.
+- Опубликованный плагин smoke-проверен в web-профиле DSH на сохранённой сессии. Неопубликованный кандидат `0.1.2-rc.1` установлен и запущен в изолированном профиле DSH `0.3.0-rc.5` под Node `24.22.3`; live-model запросы не выполнялись.
 
 ## Проверки
 

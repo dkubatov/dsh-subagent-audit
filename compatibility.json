@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-24",
+  "channels": {
+    "latest": {
+      "dsh": "0.3.0-rc.4",
+      "plugin": null,
+      "status": "not-yet-supported",
+      "note": "The published plugin 0.1.1 targets DSH 0.2.2-rc.5; DSH latest 0.3.0-rc.4 has not been verified."
+    },
+    "next": {
+      "dsh": "0.3.0-rc.5",
+      "plugin": "0.1.2-rc.1",
+      "status": "candidate",
+      "verification": {
+        "apiReview": "passed",
+        "isolatedInstall": "passed",
+        "pluginLoad": "passed",
+        "tests": "passed",
+        "hygiene": "passed",
+        "liveModel": "not-run"
+      },
+      "note": "Unpublished candidate. Installed and booted in an isolated DSH 0.3.0-rc.5 profile; no live-model request or publication was performed."
+    },
+    "published": {
+      "dsh": "0.2.2-rc.5",
+      "plugin": "0.1.1",
+      "status": "published",
+      "note": "Last published artifact; targets DSH 0.2.2-rc.5."
+    }
+  },
+  "upstreamCodexPin": "0.153.4",
+  "tracked": {
+    "dsh": {
+      "package": "@deepseek-ai/dsh",
+      "distTags": {
+        "latest": "0.3.0-rc.4",
+        "next": "0.3.0-rc.5",
+        "alpha": "0.4.0-alpha.1"
+      }
+    },
+    "upstreamPlugin": {
+      "package": "@deepseek-ai/dsh-subagent-codex",
+      "distTags": {
+        "latest": "0.0.1-rc.1",
+        "next": "0.3.0-rc.5",
+        "alpha": "0.4.0-alpha.1"
+      }
+    }
+  }
+}

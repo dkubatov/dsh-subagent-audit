@@ -1,6 +1,6 @@
 {
   "name": "dsh-subagent-audit",
-  "version": "0.1.1",
+  "version": "0.1.2-rc.1",
   "description": "DeepSeek Harness (DSH) subagent audit plugin: session tree, run correlation, native traces, external-agent boundaries, and secure JSONL/Markdown export.",
   "license": "MIT",
   "author": "dkubatov",
@@ -51,8 +51,15 @@
     "README.md",
     "PLAN.md",
     "scripts",
+    "tools",
+    "compatibility.json",
+    "COMPATIBILITY.md",
     "SECURITY.md"
   ],
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "0.2.2-rc.5 || 0.3.0-rc.5"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -60,9 +67,10 @@
   },
   "scripts": {
     "test": "node --test",
-    "coverage": "node --test --experimental-test-coverage --test-coverage-exclude \"tests/**\" --test-coverage-lines=99 --test-coverage-branches=93 --test-coverage-functions=100",
+    "coverage": "node --test --experimental-test-coverage --test-coverage-exclude \"tests/**\" --test-coverage-exclude \"tools/**\" --test-coverage-lines=99 --test-coverage-branches=93 --test-coverage-functions=100",
     "publish:npm": "node scripts/publish-npm.mjs",
-    "check": "node scripts/check.mjs"
+    "check": "node scripts/check.mjs",
+    "check:upstream": "node tools/check-upstream-releases.mjs"
   },
   "publishConfig": {
     "access": "public"
