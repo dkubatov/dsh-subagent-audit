@@ -1,8 +1,24 @@
 {
   "name": "dsh-subagent-audit",
   "version": "0.1.0",
-  "private": true,
   "description": "Host-only DSH plugin: records subagent runs and exports chat logs enriched with native traces and external-agent boundaries.",
+  "license": "MIT",
+  "author": "dkubatov",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dkubatov/dsh-subagent-audit.git"
+  },
+  "homepage": "https://github.com/dkubatov/dsh-subagent-audit#readme",
+  "bugs": {
+    "url": "https://github.com/dkubatov/dsh-subagent-audit/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "plugin",
+    "subagent",
+    "audit"
+  ],
   "type": "module",
   "main": "index.js",
   "exports": {
@@ -19,7 +35,8 @@
     "icon.svg",
     "README.md",
     "PLAN.md",
-    "scripts"
+    "scripts",
+    "SECURITY.md"
   ],
   "dsh": {
     "bundle": {
@@ -30,5 +47,8 @@
     "test": "node --test",
     "coverage": "node --test --experimental-test-coverage --test-coverage-exclude \"tests/**\" --test-coverage-lines=99 --test-coverage-branches=93 --test-coverage-functions=100",
     "check": "node scripts/check.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
