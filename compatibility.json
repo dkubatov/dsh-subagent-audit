@@ -4,9 +4,18 @@
   "channels": {
     "latest": {
       "dsh": "0.3.0-rc.4",
-      "plugin": null,
-      "status": "not-yet-supported",
-      "note": "The published plugin 0.1.1 targets DSH 0.2.2-rc.5; DSH latest 0.3.0-rc.4 has not been verified."
+      "plugin": "0.1.2-rc.1",
+      "status": "candidate",
+      "verification": {
+        "apiReview": "passed",
+        "isolatedInstall": "passed",
+        "pluginLoad": "passed",
+        "tests": "passed",
+        "hygiene": "passed",
+        "runtimeToolCatalog": "not-inspected",
+        "liveModel": "not-run"
+      },
+      "note": "Unpublished candidate. Installed and booted in an isolated DSH 0.3.0-rc.4 profile under Node 24.22.3; runtime tool-catalog inspection was unavailable, and model-driven invocation was not tested because the isolated profile had no credentials."
     },
     "next": {
       "dsh": "0.3.0-rc.5",
@@ -18,9 +27,10 @@
         "pluginLoad": "passed",
         "tests": "passed",
         "hygiene": "passed",
+        "runtimeToolCatalog": "not-inspected",
         "liveModel": "not-run"
       },
-      "note": "Unpublished candidate. Installed and booted in an isolated DSH 0.3.0-rc.5 profile; no live-model request or publication was performed."
+      "note": "Unpublished candidate. Installed and booted in an isolated DSH 0.3.0-rc.5 profile under Node 24.22.3; runtime tool-catalog inspection was unavailable, and model-driven invocation was not tested because the isolated profile had no credentials."
     },
     "published": {
       "dsh": "0.2.2-rc.5",

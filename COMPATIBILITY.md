@@ -6,33 +6,32 @@ Npm tags observed on 2026-12-24:
 
 | Channel | DSH | `dsh-subagent-audit` | Status |
 |---|---|---|---|
-| `latest` | `0.3.0-rc.4` | — | Not verified; published `0.1.1` targets DSH `0.2.2-rc.5` |
-| `next` | `0.3.0-rc.5` | `0.1.2-rc.1` | Unpublished candidate |
+| `latest` | `0.3.0-rc.4` | `0.1.2-rc.1` | Unpublished candidate; installed and booted in an isolated profile |
+| `next` | `0.3.0-rc.5` | `0.1.2-rc.1` | Unpublished candidate; installed and booted in an isolated profile |
 | Published baseline | `0.2.2-rc.5` | `0.1.1` | Published |
 
 The upstream tags tracked by the watcher are recorded in [`compatibility.json`](compatibility.json). At that snapshot, `@deepseek-ai/dsh` has `latest=0.3.0-rc.4`, `next=0.3.0-rc.5`, and `alpha=0.4.0-alpha.1`; `@deepseek-ai/dsh-subagent-codex` has `latest=0.0.1-rc.1`, `next=0.3.0-rc.5`, and `alpha=0.4.0-alpha.1`. The upstream Codex adapter at `0.3.0-rc.5` pins `@openai/codex@0.153.4`. This audit plugin does not depend on that adapter or inspect its internal runtime; Phase 2 remains a separate project step.
 
 ## Candidate requirements and package metadata
 
-Candidate `0.1.2-rc.1` declares the DSH versions reviewed for this branch (`0.2.2-rc.5` and `0.3.0-rc.5`) through `engines.dsh`. It adopts DSH `0.3.0-rc.5`'s Node.js requirement: `^24.22.3 || >=26.13.1`. No runtime dependency or peer dependency is added: this is a host-only bundle, the code imports no DSH package at runtime, and its services are injected by the host. In particular, the audit plugin does not use `@deepseek-ai/dsh-error`; adding that peer would be misleading.
+Candidate `0.1.2-rc.1` declares DSH `0.2.2-rc.5`, `0.3.0-rc.4`, and `0.3.0-rc.5` through `engines.dsh`. It adopts the DSH 0.3 line's Node.js requirement: `^24.22.3 || >=26.13.1`. No runtime dependency or peer dependency is added: this is a host-only bundle, the code imports no DSH package at runtime, and its services are injected by the host. In particular, the audit plugin does not use `@deepseek-ai/dsh-error`; adding that peer would be misleading.
 
 ## API review
 
-The `0.3.0-rc.5` package sources and adjacent upgrade guides were checked against the plugin's actual extension points:
+The `0.3.0-rc.4` and `0.3.0-rc.5` package sources and applicable upgrade guides were checked against the plugin's actual extension points:
 
-- The plugin listens to `tools/execute`, `subagent/start`, and `subagent/end`; the target `@deepseek-ai/dsh-subagent` still declares the lifecycle pair and the fields used for correlation.
-- `ctx.tools.register` and the injected `tools` service remain the tool-registration surface. The plugin is host-only and does not use provider hooks, Client slots, UI settings, or `ctx.on()` listener options.
-- `ctx.sessionQuery.readSession()` remains available and returns the `session` header and `events` log used by the indexer. The removed `inspectSession()` API is not used.
-- The Cordis change that skips listeners disposed during an active dispatch does not affect this plugin: listeners are removed on plugin disposal, not from another callback in the same dispatch.
-- The `0.3.0-rc.5` tool-registry and managed-subagent migration guides were reviewed; the plugin consumes lifecycle and session services but does not create subagent activations or depend on the old delegation tool result variants.
-
-No plugin-code change was justified by these API differences. The Phase 2 design and existing audit behavior are preserved.
+- Both `@deepseek-ai/dsh-subagent` versions declare `subagent/start` and `subagent/end` with the run identity and outcome fields used by the recorder.
+- Both DSH versions retain `ctx.tools.register`, the `tools/execute` pipeline, and the injected `tools` service used by the plugin.
+- Both retain `ctx.sessionQuery.readSession()` for the session header and event log used by the indexer. The removed `inspectSession()` API is not used.
+- Reviewed the applicable tool-registry, session-query, and managed-subagent migration guides. The plugin consumes lifecycle and session services; it does not create subagent activations or rely on old delegation-tool result variants.
+- The Cordis listener-removal guide does not affect this plugin: its listeners are removed on plugin disposal, not by another listener during the same dispatch.
+- No relevant 0.3.0-rc.4/rc.5 change requires a plugin-code migration; the host-only design and Phase 2 boundary remain unchanged.
 
 ## Verification status
 
-`compatibility.json` records the current status of the isolated install, plugin load, test suite, hygiene checks, and live-model check. The API review, isolated install/boot, tests, coverage thresholds, syntax check, and secret/local-path hygiene passed; no live-model request was made. An upstream tag change is only a review signal: it must not automatically advance the compatibility matrix or publish a candidate.
+The candidate installed and its profile booted under Node `24.22.3` on both DSH `0.3.0-rc.4` (`latest`) and `0.3.0-rc.5` (`next`). The full test suite, coverage thresholds, syntax check, and secret/local-path hygiene passed. This verifies installation and host startup; the live tool catalog was not inspected, and no model-driven invocation of `subagent_audit` was made.
 
-The live-model check is intentionally separate. It must not copy credentials from a live profile; it can be run only if credentials are explicitly available in the isolated test profile. No npm publish, GitHub Release, or PR is performed by this compatibility work.
+The isolated profiles had no model credentials available, and no runtime inspection tool was available for the live tool catalog; credentials were not copied from a live profile. `compatibility.json` records these limits. No npm publish, GitHub Release, merge, or PR was performed.
 
 ## Watcher
 
@@ -54,33 +53,32 @@ Run `npm run check:upstream`, or use `node tools/check-upstream-releases.mjs --j
 
 | Канал | DSH | `dsh-subagent-audit` | Статус |
 |---|---|---|---|
-| `latest` | `0.3.0-rc.4` | — | Не проверен; опубликованный `0.1.1` рассчитан на DSH `0.2.2-rc.5` |
-| `next` | `0.3.0-rc.5` | `0.1.2-rc.1` | Неопубликованный кандидат |
+| `latest` | `0.3.0-rc.4` | `0.1.2-rc.1` | Неопубликованный кандидат; установлен и запущен в изолированном профиле |
+| `next` | `0.3.0-rc.5` | `0.1.2-rc.1` | Неопубликованный кандидат; установлен и запущен в изолированном профиле |
 | Опубликованная база | `0.2.2-rc.5` | `0.1.1` | Опубликован |
 
 Отслеживаемые upstream-теги записаны в [`compatibility.json`](compatibility.json). На момент снимка `@deepseek-ai/dsh`: `latest=0.3.0-rc.4`, `next=0.3.0-rc.5`, `alpha=0.4.0-alpha.1`; `@deepseek-ai/dsh-subagent-codex`: `latest=0.0.1-rc.1`, `next=0.3.0-rc.5`, `alpha=0.4.0-alpha.1`. Upstream Codex-адаптер `0.3.0-rc.5` закрепляет `@openai/codex@0.153.4`. Плагин аудита не зависит от этого адаптера и не инспектирует его внутренний runtime; Phase 2 остаётся отдельным этапом.
 
 ## Требования кандидата и package metadata
 
-Кандидат `0.1.2-rc.1` объявляет проверенные для этой ветки версии DSH (`0.2.2-rc.5` и `0.3.0-rc.5`) через `engines.dsh`. Требование к Node.js совпадает с DSH `0.3.0-rc.5`: `^24.22.3 || >=26.13.1`. Runtime- и peer-зависимости не добавлены: это host-only bundle, код не импортирует DSH-пакеты во время выполнения, сервисы предоставляет host. В частности, плагин аудита не использует `@deepseek-ai/dsh-error`; такой peer создавал бы неверное впечатление о зависимости.
+Кандидат `0.1.2-rc.1` объявляет DSH `0.2.2-rc.5`, `0.3.0-rc.4` и `0.3.0-rc.5` через `engines.dsh`. Требование к Node.js совпадает с линией DSH 0.3: `^24.22.3 || >=26.13.1`. Runtime- и peer-зависимости не добавлены: это host-only bundle, код не импортирует DSH-пакеты во время выполнения, сервисы предоставляет host. В частности, плагин аудита не использует `@deepseek-ai/dsh-error`; такой peer создавал бы неверное впечатление о зависимости.
 
 ## Проверка API
 
-Исходники пакетов `0.3.0-rc.5` и смежные upgrade guides сверены с используемыми extension points:
+Исходники `0.3.0-rc.4` и `0.3.0-rc.5` и применимые upgrade guides сверены с используемыми extension points:
 
-- Плагин слушает `tools/execute`, `subagent/start` и `subagent/end`; целевой `@deepseek-ai/dsh-subagent` по-прежнему объявляет пару lifecycle-событий и поля корреляции.
-- `ctx.tools.register` и внедрённый сервис `tools` остаются поверхностью регистрации инструмента. Плагин host-only и не использует provider hooks, Client slots, UI-настройки или опции listener для `ctx.on()`.
-- `ctx.sessionQuery.readSession()` остаётся доступным и возвращает используемые indexer поля `session` и `events`. Удалённый API `inspectSession()` не используется.
-- Изменение Cordis, пропускающее listener, удалённый во время активной dispatch, плагину не мешает: listeners удаляются при остановке плагина, а не другим callback в той же dispatch.
-- Проверены migration guides `0.3.0-rc.5` про tool registry и managed subagent activations. Плагин читает lifecycle/session-сервисы, но сам не создаёт subagent activations и не зависит от старых вариантов результата delegation-tool.
-
-Изменения API не требуют правок кода плагина. Функции аудита и план Phase 2 сохранены.
+- В обеих версиях `@deepseek-ai/dsh-subagent` объявляет `subagent/start` и `subagent/end` с полями запуска и результата, которые использует recorder.
+- Обе версии DSH сохраняют `ctx.tools.register`, pipeline `tools/execute` и внедрённый `tools` service, которые использует плагин.
+- В обеих доступен `ctx.sessionQuery.readSession()` для заголовка сессии и журнала событий, используемых indexer. Удалённый API `inspectSession()` не используется.
+- Проверены применимые migration guides по tool registry, session query и managed subagent activations. Плагин читает lifecycle/session-сервисы, но сам не создаёт subagent activations и не зависит от старых вариантов результата delegation-tool.
+- Изменение Cordis, пропускающее listener, удалённый во время активного dispatch, не влияет на плагин: его listeners удаляются при остановке плагина, а не другим listener в той же dispatch.
+- Между DSH `0.3.0-rc.4` и `0.3.0-rc.5` не обнаружено изменений, требующих миграции кода плагина; host-only архитектура и граница Phase 2 сохранены.
 
 ## Статус проверки
 
-Текущий статус изолированной установки, загрузки плагина, тестов, hygiene-проверок и live-model проверки отражён в `compatibility.json`. API-ревью, изолированная установка/запуск, тесты, пороги покрытия, проверка синтаксиса и проверка секретов/локальных путей прошли; live-model запросы не выполнялись. Изменение upstream tag — только сигнал для ревью: нельзя автоматически менять матрицу совместимости или публиковать кандидата.
+Кандидат установлен, а изолированные профили запущены под Node `24.22.3` на DSH `0.3.0-rc.4` (`latest`) и `0.3.0-rc.5` (`next`). Полный набор тестов, пороги покрытия, проверка синтаксиса и проверка секретов/локальных путей прошли. Это подтверждает установку и запуск host; live tool catalog не инспектировался, а вызов `subagent_audit` через модель не выполнялся.
 
-Проверка на live-модели отделена намеренно. Нельзя копировать credentials из живого профиля; запуск возможен, только если credentials явно доступны в изолированном тестовом профиле. Эта работа не выполняет npm publish, GitHub Release или создание PR.
+В изолированных профилях не было credentials для модели и не было runtime-инструмента инспекции каталога; credentials из живого профиля не копировались. Эти ограничения отражены в `compatibility.json`. Пакет не опубликован; merge и PR не выполнялись.
 
 ## Watcher
 
