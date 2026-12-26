@@ -42,6 +42,12 @@ Published npm package: [`dsh-subagent-audit`](https://www.npmjs.com/package/dsh-
 
 Install it through DSH Plugin Manager using the bundle target `dsh-subagent-audit`, or install a local checkout with **Plugins → Add plugin** and select the repository directory. Installing changes the DSH profile and requires user permission.
 
+## Compatibility
+
+- Declared DSH range: `>=0.2.2-rc.5 <0.4.0-0` (`engines.dsh`).
+- Verified against DSH `0.2.2-rc.5` and `0.3.0-rc.4`; supports DSH 0.3 catalog/descriptor events (version 3).
+- Node.js follows DSH's own runtime requirements. Windows export/ACL remains unverified.
+
 ## Usage
 
 After activation, the model receives the `subagent_audit` tool:
@@ -87,7 +93,7 @@ See [docs/DETAIL.md](docs/DETAIL.md) for the full data model and [SECURITY.md](S
 - Live recording is enabled by default and stores lifecycle metadata under the plugin data directory.
 - Bounded processing can omit content when configured limits are reached; the result is marked incomplete rather than reported as a complete audit.
 - Windows ACL behavior is not verified. On Linux, secure export needs `/proc/self/fd`.
-- The plugin was smoke-tested in a DSH web profile on a saved session; full isolated integration testing remains recommended.
+- The plugin was smoke-tested in a DSH web profile on a saved session (DSH 0.3.0-rc.4); full isolated integration testing remains recommended.
 
 ## Verification
 
@@ -159,6 +165,12 @@ MIT — see [LICENSE](LICENSE).
 
 Установите его через Plugin Manager DSH с target `dsh-subagent-audit` или укажите локальный каталог репозитория через **Plugins → Add plugin**. Установка меняет профиль DSH и требует разрешения пользователя.
 
+## Совместимость
+
+- Заявленный диапазон DSH: `>=0.2.2-rc.5 <0.4.0-0` (`engines.dsh`).
+- Проверено на DSH `0.2.2-rc.5` и `0.3.0-rc.4`; поддерживаются catalog/descriptor события DSH 0.3 (version 3).
+- Node.js следует требованиям runtime DSH. Windows-экспорт/ACL не проверялся.
+
 ## Использование
 
 После активации модель получает инструмент `subagent_audit`:
@@ -204,7 +216,7 @@ subagents/<childId>.chat.md     # только нативный ребёнок
 - Live-запись включена по умолчанию и сохраняет lifecycle-metadata в каталоге данных плагина.
 - При достижении лимитов часть данных может быть пропущена; результат помечается как неполный, а не выдаётся за полный аудит.
 - Windows ACL не проверялся. На Linux безопасный экспорт требует `/proc/self/fd`.
-- Плагин smoke-проверен в web-профиле DSH на сохранённой сессии; полноценное изолированное интеграционное тестирование рекомендуется отдельно.
+- Плагин smoke-проверен в web-профиле DSH на сохранённой сессии (DSH 0.3.0-rc.4); полноценное изолированное интеграционное тестирование рекомендуется отдельно.
 
 ## Проверки
 

@@ -1,6 +1,6 @@
 {
   "name": "dsh-subagent-audit",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "DeepSeek Harness (DSH) subagent audit plugin: session tree, run correlation, native traces, external-agent boundaries, and secure JSONL/Markdown export.",
   "license": "MIT",
   "author": "dkubatov",
@@ -66,5 +66,8 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "engines": {
+    "dsh": ">=0.2.2-rc.5 <0.4.0-0"
   }
 }
