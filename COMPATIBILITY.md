@@ -6,15 +6,15 @@ Npm tags observed on 2026-12-29:
 
 | Channel | DSH | `dsh-subagent-audit` | Status |
 |---|---|---|---|
-| `latest` | `0.4.0-rc.1` | `0.1.2-rc.1` | Unpublished candidate; installed and booted in an isolated profile |
-| `next` | `0.4.0-rc.1` | `0.1.2-rc.1` | Unpublished candidate; installed and booted in an isolated profile |
-| Published baseline | `0.2.2-rc.5` | `0.1.1` | Published |
+| `latest` | `0.4.0-rc.1` | `0.1.3` | Published; installed and booted in an isolated profile |
+| `next` | `0.4.0-rc.1` | `0.1.3` | Published; installed and booted in an isolated profile |
+| Published baseline | `0.4.0-rc.1` | `0.1.3` | Current published artifact |
 
 The upstream tags tracked by the watcher are recorded in [`compatibility.json`](compatibility.json). At that snapshot, `@deepseek-ai/dsh` has `latest=0.4.0-rc.1`, `next=0.4.0-rc.1`, `alpha=0.4.0-alpha.3`, and `stage=0.0.0-stage.1`; `@deepseek-ai/dsh-subagent-codex` has `latest=0.4.0-rc.1`, `next=0.4.0-rc.1`, `alpha=0.4.0-alpha.3`, and `stage=0.0.0-stage.1`. The upstream Codex adapter at `0.4.0-rc.1` pins `@openai/codex@0.153.4`. This audit plugin does not depend on that adapter or inspect its internal runtime; Phase 2 remains a separate project step.
 
-## Candidate requirements and package metadata
+## Published requirements and package metadata
 
-Candidate `0.1.2-rc.1` declares DSH `0.2.2-rc.5`, `0.3.0-rc.4`, `0.3.0-rc.5`, and `0.4.0-rc.1` through `engines.dsh`. It adopts the DSH 0.4 line's Node.js requirement: `^24.22.3 || >=26.13.1`. No runtime dependency or peer dependency is added: this is a host-only bundle, the code imports no DSH package at runtime, and its services are injected by the host. In particular, the audit plugin does not use `@deepseek-ai/dsh-error`; adding that peer would be misleading.
+Published `0.1.3` declares DSH `0.2.2-rc.5`, `0.3.0-rc.4`, `0.3.0-rc.5`, and `0.4.0-rc.1` through `engines.dsh`. It adopts the DSH 0.4 line's Node.js requirement: `^24.22.3 || >=26.13.1`. No runtime dependency or peer dependency is added: this is a host-only bundle, the code imports no DSH package at runtime, and its services are injected by the host. In particular, the audit plugin does not use `@deepseek-ai/dsh-error`; adding that peer would be misleading.
 
 ## API review
 
@@ -30,9 +30,9 @@ The `0.3.0-rc.4`, `0.3.0-rc.5`, and `0.4.0-rc.1` package sources and applicable 
 
 ## Verification status
 
-The candidate installed and its profile booted under Node `24.24.0` on DSH `0.4.0-rc.1` (`latest` and `next`); earlier isolated verification covered DSH `0.3.0-rc.4` and `0.3.0-rc.5`. The full test suite, coverage thresholds, syntax check, and secret/local-path hygiene passed. In the DSH `0.4.0-rc.1` profile, the plugin registered `subagent_audit` and direct `tree` and `export` calls against a real DSH session succeeded.
+The package installed and its profile booted under Node `24.24.0` on DSH `0.4.0-rc.1` (`latest` and `next`); earlier isolated verification of the `0.1.2-rc.1` candidate covered DSH `0.3.0-rc.4` and `0.3.0-rc.5`. The full test suite, coverage thresholds, syntax check, and secret/local-path hygiene passed. In the DSH `0.4.0-rc.1` profile, the plugin registered `subagent_audit` and direct `tree` and `export` calls against a real DSH session succeeded.
 
-The isolated profile had no model credentials available, and the model-facing runtime tool catalog was not inspected; credentials were not copied from a live profile. `compatibility.json` records these limits. No npm publish, GitHub Release, merge, or live-profile change was performed.
+The isolated profile had no model credentials available, and the model-facing runtime tool catalog was not inspected; credentials were not copied from a live profile. `compatibility.json` records these limits. The release was published as `dsh-subagent-audit@0.1.3` and GitHub release `v0.1.3`; no live-profile change was performed.
 
 ## Watcher
 
@@ -54,15 +54,15 @@ Run `npm run check:upstream`, or use `node tools/check-upstream-releases.mjs --j
 
 | Канал | DSH | `dsh-subagent-audit` | Статус |
 |---|---|---|---|
-| `latest` | `0.4.0-rc.1` | `0.1.2-rc.1` | Неопубликованный кандидат; установлен и запущен в изолированном профиле |
-| `next` | `0.4.0-rc.1` | `0.1.2-rc.1` | Неопубликованный кандидат; установлен и запущен в изолированном профиле |
-| Опубликованная база | `0.2.2-rc.5` | `0.1.1` | Опубликован |
+| `latest` | `0.4.0-rc.1` | `0.1.3` | Опубликован; установлен и запущен в изолированном профиле |
+| `next` | `0.4.0-rc.1` | `0.1.3` | Опубликован; установлен и запущен в изолированном профиле |
+| Опубликованная база | `0.4.0-rc.1` | `0.1.3` | Текущий опубликованный артефакт |
 
 Отслеживаемые upstream-теги записаны в [`compatibility.json`](compatibility.json). На момент снимка `@deepseek-ai/dsh`: `latest=0.4.0-rc.1`, `next=0.4.0-rc.1`, `alpha=0.4.0-alpha.3`, `stage=0.0.0-stage.1`; `@deepseek-ai/dsh-subagent-codex`: `latest=0.4.0-rc.1`, `next=0.4.0-rc.1`, `alpha=0.4.0-alpha.3`, `stage=0.0.0-stage.1`. Upstream Codex-адаптер `0.4.0-rc.1` закрепляет `@openai/codex@0.153.4`. Плагин аудита не зависит от этого адаптера и не инспектирует его внутренний runtime; Phase 2 остаётся отдельным этапом.
 
-## Требования кандидата и package metadata
+## Требования опубликованной версии и package metadata
 
-Кандидат `0.1.2-rc.1` объявляет DSH `0.2.2-rc.5`, `0.3.0-rc.4`, `0.3.0-rc.5` и `0.4.0-rc.1` через `engines.dsh`. Требование к Node.js совпадает с линией DSH 0.4: `^24.22.3 || >=26.13.1`. Runtime- и peer-зависимости не добавлены: это host-only bundle, код не импортирует DSH-пакеты во время выполнения, сервисы предоставляет host. В частности, плагин аудита не использует `@deepseek-ai/dsh-error`; такой peer создавал бы неверное впечатление о зависимости.
+Опубликованный `0.1.3` объявляет DSH `0.2.2-rc.5`, `0.3.0-rc.4`, `0.3.0-rc.5` и `0.4.0-rc.1` через `engines.dsh`. Требование к Node.js совпадает с линией DSH 0.4: `^24.22.3 || >=26.13.1`. Runtime- и peer-зависимости не добавлены: это host-only bundle, код не импортирует DSH-пакеты во время выполнения, сервисы предоставляет host. В частности, плагин аудита не использует `@deepseek-ai/dsh-error`; такой peer создавал бы неверное впечатление о зависимости.
 
 ## Проверка API
 
@@ -78,9 +78,9 @@ Run `npm run check:upstream`, or use `node tools/check-upstream-releases.mjs --j
 
 ## Статус проверки
 
-Кандидат установлен, а профиль запущен под Node `24.24.0` на DSH `0.4.0-rc.1` (`latest` и `next`); ранняя изолированная проверка покрывала DSH `0.3.0-rc.4` и `0.3.0-rc.5`. Полный набор тестов, пороги покрытия, проверка синтаксиса и проверка секретов/локальных путей прошли. В профиле DSH `0.4.0-rc.1` плагин зарегистрировал `subagent_audit`, а прямые вызовы `tree` и `export` на реальной сессии DSH выполнились успешно.
+Пакет установлен, а профиль запущен под Node `24.24.0` на DSH `0.4.0-rc.1` (`latest` и `next`); ранняя изолированная проверка кандидата `0.1.2-rc.1` покрывала DSH `0.3.0-rc.4` и `0.3.0-rc.5`. Полный набор тестов, пороги покрытия, проверка синтаксиса и проверка секретов/локальных путей прошли. В профиле DSH `0.4.0-rc.1` плагин зарегистрировал `subagent_audit`, а прямые вызовы `tree` и `export` на реальной сессии DSH выполнились успешно.
 
-В изолированном профиле не было credentials для модели, а model-facing runtime tool catalog не инспектировался; credentials из живого профиля не копировались. Эти ограничения отражены в `compatibility.json`. Пакет не опубликован; merge, публикация и изменение живого профиля не выполнялись.
+В изолированном профиле не было credentials для модели, а model-facing runtime tool catalog не инспектировался; credentials из живого профиля не копировались. Эти ограничения отражены в `compatibility.json`. Релиз опубликован как `dsh-subagent-audit@0.1.3` и GitHub release `v0.1.3`; живой профиль не изменялся.
 
 ## Watcher
 

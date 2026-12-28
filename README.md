@@ -44,7 +44,7 @@ Install it through DSH Plugin Manager using the bundle target `dsh-subagent-audi
 
 ## Compatibility
 
-The published `0.1.1` package is paired with DSH `0.2.2-rc.5`. Branch `next` carries the unpublished `0.1.2-rc.1` candidate for DSH `0.3.0-rc.4`, `0.3.0-rc.5`, and `0.4.0-rc.1` (`latest` and `next` now point to `0.4.0-rc.1`); the candidate requires Node.js `^24.22.3 || >=26.13.1`. It installed and booted in isolated profiles on all three versions; in the DSH `0.4.0-rc.1` profile the registered `subagent_audit` tool was invoked directly for `tree` and `export`, while model-driven invocation was not run. See [COMPATIBILITY.md](COMPATIBILITY.md) for the full verification status. The candidate is not published.
+The published `0.1.3` package supports DSH `0.2.2-rc.5`, `0.3.0-rc.4`, `0.3.0-rc.5`, and `0.4.0-rc.1` (declared through `engines.dsh`; `latest` and `next` now point to `0.4.0-rc.1`); it requires Node.js `^24.22.3 || >=26.13.1`. It installed and booted in isolated profiles on DSH `0.3.0-rc.4`, `0.3.0-rc.5`, and `0.4.0-rc.1`; in the DSH `0.4.0-rc.1` profile the registered `subagent_audit` tool was invoked directly for `tree` and `export`, while model-driven invocation was not run. See [COMPATIBILITY.md](COMPATIBILITY.md) for the full verification status.
 
 Check upstream npm dist-tags with `npm run check:upstream` (or `node tools/check-upstream-releases.mjs --json`). Exit codes are `0` for no drift, `1` for tracked tag drift, and `2` for invalid input or registry failure. Add `--report <path>` to write a Markdown report. The watcher detects release metadata changes; it does not prove plugin compatibility or update the matrix automatically.
 
@@ -93,7 +93,7 @@ See [docs/DETAIL.md](docs/DETAIL.md) for the full data model and [SECURITY.md](S
 - Live recording is enabled by default and stores lifecycle metadata under the plugin data directory.
 - Bounded processing can omit content when configured limits are reached; the result is marked incomplete rather than reported as a complete audit.
 - Windows ACL behavior is not verified. On Linux, secure export needs `/proc/self/fd`.
-- The published plugin was smoke-tested in a DSH web profile on a saved session. The unpublished `0.1.2-rc.1` candidate was installed and booted in isolated DSH `0.3.0-rc.4` and `0.3.0-rc.5` profiles on Node `24.22.3`, and in an isolated DSH `0.4.0-rc.1` profile on Node `24.24.0`; the live tool catalog was not inspected, and no model-driven call was made because the isolated profiles had no credentials.
+- The plugin was smoke-tested in a DSH web profile on a saved session. Version `0.1.3` was installed and booted in an isolated DSH `0.4.0-rc.1` profile on Node `24.24.0`; earlier candidate verification covered DSH `0.3.0-rc.4` and `0.3.0-rc.5` on Node `24.22.3`. The live tool catalog was not inspected, and no model-driven call was made because the isolated profiles had no credentials.
 
 ## Verification
 
@@ -167,7 +167,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Совместимость
 
-Опубликованный пакет `0.1.1` сопоставлен с DSH `0.2.2-rc.5`. Ветка `next` содержит неопубликованный кандидат `0.1.2-rc.1` для DSH `0.3.0-rc.4`, `0.3.0-rc.5` и `0.4.0-rc.1` (`latest` и `next` теперь указывают на `0.4.0-rc.1`); кандидату нужен Node.js `^24.22.3 || >=26.13.1`. Он установлен и запущен в изолированных профилях всех трёх версий; в профиле DSH `0.4.0-rc.1` зарегистрированный инструмент `subagent_audit` был напрямую вызван для `tree` и `export`, а вызов через модель не проверялся. Полный статус — в [COMPATIBILITY.md](COMPATIBILITY.md). Кандидат не опубликован.
+Опубликованный пакет `0.1.3` поддерживает DSH `0.2.2-rc.5`, `0.3.0-rc.4`, `0.3.0-rc.5` и `0.4.0-rc.1` (заявлено через `engines.dsh`; `latest` и `next` теперь указывают на `0.4.0-rc.1`); ему нужен Node.js `^24.22.3 || >=26.13.1`. Он установлен и запущен в изолированных профилях DSH `0.3.0-rc.4`, `0.3.0-rc.5` и `0.4.0-rc.1`; в профиле DSH `0.4.0-rc.1` зарегистрированный инструмент `subagent_audit` был напрямую вызван для `tree` и `export`, а вызов через модель не проверялся. Полный статус — в [COMPATIBILITY.md](COMPATIBILITY.md).
 
 Проверить npm dist-tags upstream можно командой `npm run check:upstream` (или `node tools/check-upstream-releases.mjs --json`). Коды завершения: `0` — drift нет, `1` — изменился отслеживаемый tag, `2` — ошибка входных данных или реестра. `--report <путь>` сохраняет Markdown-отчёт. Проверка замечает изменения метаданных релиза, но не доказывает совместимость плагина и не обновляет матрицу автоматически.
 
@@ -216,7 +216,7 @@ subagents/<childId>.chat.md     # только нативный ребёнок
 - Live-запись включена по умолчанию и сохраняет lifecycle-metadata в каталоге данных плагина.
 - При достижении лимитов часть данных может быть пропущена; результат помечается как неполный, а не выдаётся за полный аудит.
 - Windows ACL не проверялся. На Linux безопасный экспорт требует `/proc/self/fd`.
-- Опубликованный плагин smoke-проверен в web-профиле DSH на сохранённой сессии. Неопубликованный кандидат `0.1.2-rc.1` установлен и запущен в изолированных профилях DSH `0.3.0-rc.4` и `0.3.0-rc.5` под Node `24.22.3`, а также в изолированном профиле DSH `0.4.0-rc.1` под Node `24.24.0`; live tool catalog не инспектировался, а вызов через модель не проверялся из-за отсутствия credentials в изолированных профилях.
+- Плагин smoke-проверен в web-профиле DSH на сохранённой сессии. Версия `0.1.3` установлена и запущена в изолированном профиле DSH `0.4.0-rc.1` под Node `24.24.0`; ранее кандидат проверялся на DSH `0.3.0-rc.4` и `0.3.0-rc.5` под Node `24.22.3`. Live tool catalog не инспектировался, а вызов через модель не проверялся из-за отсутствия credentials в изолированных профилях.
 
 ## Проверки
 
