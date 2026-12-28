@@ -9,6 +9,7 @@ const files = [
   ...list(path.join(root, 'lib')),
   ...list(path.join(root, 'tests')),
   ...list(path.join(root, 'scripts')),
+  ...list(path.join(root, 'tools')),
 ]
 
 for (const file of files) {

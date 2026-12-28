@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-29",
+  "channels": {
+    "latest": {
+      "dsh": "0.4.0-rc.1",
+      "plugin": "0.1.3",
+      "status": "published",
+      "verification": {
+        "apiReview": "passed",
+        "isolatedInstall": "passed",
+        "pluginLoad": "passed",
+        "tests": "passed",
+        "hygiene": "passed",
+        "runtimeToolCatalog": "not-inspected",
+        "liveModel": "not-run"
+      },
+      "note": "Published as dsh-subagent-audit@0.1.3. Installed and booted in an isolated DSH 0.4.0-rc.1 profile under Node 24.24.0; the registered subagent_audit tool was invoked directly for tree and export actions. The model-facing tool catalog was not inspected, and model-driven invocation was not tested because the isolated profile had no credentials."
+    },
+    "next": {
+      "dsh": "0.4.0-rc.1",
+      "plugin": "0.1.3",
+      "status": "published",
+      "verification": {
+        "apiReview": "passed",
+        "isolatedInstall": "passed",
+        "pluginLoad": "passed",
+        "tests": "passed",
+        "hygiene": "passed",
+        "runtimeToolCatalog": "not-inspected",
+        "liveModel": "not-run"
+      },
+      "note": "Published as dsh-subagent-audit@0.1.3. Installed and booted in an isolated DSH 0.4.0-rc.1 profile under Node 24.24.0; the registered subagent_audit tool was invoked directly for tree and export actions. The model-facing tool catalog was not inspected, and model-driven invocation was not tested because the isolated profile had no credentials."
+    },
+    "published": {
+      "dsh": "0.4.0-rc.1",
+      "plugin": "0.1.3",
+      "status": "published",
+      "note": "Current published artifact; targets DSH 0.4.0-rc.1."
+    }
+  },
+  "upstreamCodexPin": "0.153.4",
+  "tracked": {
+    "dsh": {
+      "package": "@deepseek-ai/dsh",
+      "distTags": {
+        "latest": "0.4.0-rc.1",
+        "next": "0.4.0-rc.1",
+        "alpha": "0.4.0-alpha.3",
+        "stage": "0.0.0-stage.1"
+      }
+    },
+    "upstreamPlugin": {
+      "package": "@deepseek-ai/dsh-subagent-codex",
+      "distTags": {
+        "latest": "0.4.0-rc.1",
+        "next": "0.4.0-rc.1",
+        "alpha": "0.4.0-alpha.3",
+        "stage": "0.0.0-stage.1"
+      }
+    }
+  }
+}
