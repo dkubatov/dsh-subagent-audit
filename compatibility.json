@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-24",
+  "updatedAt": "2026-12-29",
   "channels": {
     "latest": {
-      "dsh": "0.3.0-rc.4",
+      "dsh": "0.4.0-rc.1",
       "plugin": "0.1.2-rc.1",
       "status": "candidate",
       "verification": {
@@ -15,10 +15,10 @@
         "runtimeToolCatalog": "not-inspected",
         "liveModel": "not-run"
       },
-      "note": "Unpublished candidate. Installed and booted in an isolated DSH 0.3.0-rc.4 profile under Node 24.22.3; runtime tool-catalog inspection was unavailable, and model-driven invocation was not tested because the isolated profile had no credentials."
+      "note": "Unpublished candidate. Installed and booted in an isolated DSH 0.4.0-rc.1 profile under Node 24.24.0; the registered subagent_audit tool was invoked directly for tree and export actions. The model-facing tool catalog was not inspected, and model-driven invocation was not tested because the isolated profile had no credentials."
     },
     "next": {
-      "dsh": "0.3.0-rc.5",
+      "dsh": "0.4.0-rc.1",
       "plugin": "0.1.2-rc.1",
       "status": "candidate",
       "verification": {
@@ -30,7 +30,7 @@
         "runtimeToolCatalog": "not-inspected",
         "liveModel": "not-run"
       },
-      "note": "Unpublished candidate. Installed and booted in an isolated DSH 0.3.0-rc.5 profile under Node 24.22.3; runtime tool-catalog inspection was unavailable, and model-driven invocation was not tested because the isolated profile had no credentials."
+      "note": "Unpublished candidate. Installed and booted in an isolated DSH 0.4.0-rc.1 profile under Node 24.24.0; the registered subagent_audit tool was invoked directly for tree and export actions. The model-facing tool catalog was not inspected, and model-driven invocation was not tested because the isolated profile had no credentials."
     },
     "published": {
       "dsh": "0.2.2-rc.5",
@@ -44,17 +44,19 @@
     "dsh": {
       "package": "@deepseek-ai/dsh",
       "distTags": {
-        "latest": "0.3.0-rc.4",
-        "next": "0.3.0-rc.5",
-        "alpha": "0.4.0-alpha.1"
+        "latest": "0.4.0-rc.1",
+        "next": "0.4.0-rc.1",
+        "alpha": "0.4.0-alpha.3",
+        "stage": "0.0.0-stage.1"
       }
     },
     "upstreamPlugin": {
       "package": "@deepseek-ai/dsh-subagent-codex",
       "distTags": {
-        "latest": "0.0.1-rc.1",
-        "next": "0.3.0-rc.5",
-        "alpha": "0.4.0-alpha.1"
+        "latest": "0.4.0-rc.1",
+        "next": "0.4.0-rc.1",
+        "alpha": "0.4.0-alpha.3",
+        "stage": "0.0.0-stage.1"
       }
     }
   }
